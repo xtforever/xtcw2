@@ -4011,3 +4011,120 @@ read the parent's constraint record, which was NULL.
 
 **Files:** `wbuild_widgets/Gridbox.widget`,
 `experimental/port-gridbox/Gridbox.widget`
+
+## mp3player froze after Play / could not be closed
+
+**Symptom:** starting `apps/mp3player/run.sh`, pressing Play on the first
+Van Canto track, then clicking the window close button left the GUI frozen;
+the log stopped after `spec: expose`, the illegal-MPEG-header notes and the
+widget `destroy` lines, without `terminated normaly`.
+
+**Cause:** two independent shutdown blockers:
+1. `pa_simple_new()` in `mp3engine.c` talks to the PulseAudio daemon
+   synchronously and can block forever if the server accepts the socket but
+   does not answer. The engine thread therefore never reached the `quit`
+   check, and `pthread_join()` in `l_stop`/`__gc` blocked the close path.
+2. `main.lua` defined `on_quit()` but not `on_close()`. The LUI lifecycle only
+   calls `on_close()` for `WM_DELETE_WINDOW`, so the player was not stopped
+   before the widget tree was torn down.
+
+**Fix:** `mp3engine.c` now connects to Pulse in a detached helper thread and
+waits in 100 ms slices (2 s total). If the connect times out or the engine is
+asked to quit, the engine thread returns, sets an error/stopped state and the
+helper releases the connection on its own. `pa_simple_drain()` is skipped on
+quit. `main.lua` now maps `on_close()` to `on_quit()`. A `WM_DELETE` now closes
+the window in ~26 ms even while Pulse is unreachable.
+
+`run.sh` also performs a short preflight probe (0.05 s silence through
+`paplay`/`pw-cat`, 2 s timeout). If the audio server hangs it prints the
+matching `systemctl --user restart ...` command before starting the app; the
+probe can be skipped with `MP3PLAYER_SKIP_AUDIO_CHECK=1`.
+
+**Files:** `apps/mp3player/c/mp3engine.c`, `apps/mp3player/main.lua`,
+`apps/mp3player/run.sh`
+
+## mp3player run.sh ignored an inherited MP3PLAYER_CONFIG
+
+**Symptom:** `MP3PLAYER_CONFIG=/tmp/test.lua ./apps/mp3player/run.sh` still
+used `apps/mp3player/config.lua`; only passing the config as a positional
+argument worked.
+
+**Cause:** `run.sh` (and `run_library.sh`) unconditionally exported
+`MP3PLAYER_CONFIG="${1:-$DIR/config.lua}"`, overwriting the environment.
+
+**Fix:** use the positional argument when present, otherwise keep an already
+exported `MP3PLAYER_CONFIG`, and only fall back to the default config when
+neither is set.
+
+**Files:** `apps/mp3player/run.sh`, `apps/mp3player/run_library.sh`
+
+## mp3player library accepted a file as a music directory
+
+**Symptom:** `playlist_library.add_directory()` only checked whether the path
+could be opened with `io.open()`. A regular file passed that check and was then
+scanned with `find -P <file> -type f ...`, so the library could create bogus
+entries.
+
+**Fix:** added `playlist_library.is_directory()` (`test -d`) and made
+`add_directory()` reject anything that is not a directory. The library GUI also
+checks the path before scanning and reports `Not a directory: …`.
+
+The GUI now uses `WfileSelector`/`WfileChooser` in `selectDirs` mode for
+`ADD DIRECTORY…`; `WfileSelector` gained a public `selectDirs` resource that is
+forwarded to its chooser. Accepting the current directory with OK is the normal
+flow, so a selected file is rejected by the new validation instead of being
+imported.
+
+**Files:** `apps/mp3player/playlist_library.lua`,
+`apps/mp3player/library_ui.lua`, `wbuild_widgets/WfileSelector.widget`,
+`tests/test_wfilechooser.c`
+
+## Ported Gridbox: LUI grids collapsed to their preferred width
+
+**Symptom:** after the Gridbox → wbuild port, LUI windows ignored `weightx`/
+`weighty` and `fill`: the mp3player library lists stayed at ~280 px and were
+centred instead of filling the 1000 px window. C tests that set `fill` through
+`XtVaTypedArg` still passed.
+
+**Cause:** `_CvtStringToFillType()` in `wbuild_widgets/gridbox_core.c` only set
+`toVal->size = sizeof(fillType)` in the `toVal->addr == NULL` branch. The Lua
+bridge (`commander/xt_bridge.c`) passes a 128-byte scratch buffer, so the
+converted `XrmValue` kept `size = 128`. `TypedArgToArg()` then took its
+`size > sizeof(XtArgVal)` branch, allocated a copy and passed a **pointer** to
+`XtCreateWidget`. The Gridbox constraint (`FillType`, 4 bytes) stored that
+address (e.g. `164800`) instead of `FillBoth` (3), so `fill` looked unset.
+
+**Fix:** the converter now sets `toVal->size = sizeof(fillType)` after writing
+into a caller-provided buffer as well. The size guard (`toVal->size <
+sizeof(fillType)`) still runs before the write. Added a regression in
+`tests/test_gridbox_layout.c` that converts with a 128-byte scratch buffer and
+asserts `to.size == sizeof(FillType)` and `FillBoth`; it is now part of
+`tests/run_all_tests.sh`.
+
+**Files:** `wbuild_widgets/gridbox_core.c`, `tests/test_gridbox_layout.c`,
+`tests/run_all_tests.sh`
+
+## mp3player library: Type column showed only "ge…"
+
+**Symptom:** in the standalone library GUI the first table's last column
+(`Type`, values `generated`/`m3u`) showed only `ge…`; widening the column by
+dragging the separator between `Source` and `Type` did not help.
+
+**Cause:** the `Type` column was configured with a fixed width of 100 px.
+With the theme font and `cellPaddingX = 10`, `generated` needs about 103 px for
+the text plus 20 px padding, so `WListView::draw_cell_text()` always ellipsised
+it. Dragging the separator between `Source` and `Type` changed only the left
+column (`Source`); the freed space went to the weighted first column, so the
+`Type` width did not grow. The last column's own right edge sits under the
+vertical scrollbar and cannot be dragged wider.
+
+**Fix:** the library table now uses `columnWidths "0,70,360,160"` — `Type` is
+wide enough for `generated` (with headroom for larger theme fonts), and
+`Source` gives up 60 px so the album alias column keeps its previous width.
+`WListView` now also redistributes width between two fixed columns: dragging
+their separator shrinks the left column by the same amount the right column
+grows, while the weighted column keeps its width. The pointer is grabbed for
+the duration of the drag so motion events continue outside the list.
+
+**Files:** `apps/mp3player/library_ui.lua`, `wbuild_widgets/WListView.widget`,
+`tests/test_wlistview.c`

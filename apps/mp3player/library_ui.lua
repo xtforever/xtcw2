@@ -91,9 +91,16 @@ function on_album_select()
 end
 
 function on_add()
-    local path = tostring(gui.get("path", "label") or "")
+    local path = tostring(gui.get("dirchooser", "selectedPath") or "")
+    -- WfileSelector replaces its label with the picked basename; keep the
+    -- action name stable so the row does not grow into the alias field.
+    gui.set("dirchooser", "label", "ADD DIRECTORY…")
     if path == "" then
-        status("Enter a music directory first.")
+        status("Choose a music directory first.")
+        return
+    end
+    if not plib.is_directory(path) then
+        status("Not a directory: " .. path)
         return
     end
     status("Scanning " .. path .. " …")
@@ -141,7 +148,8 @@ function on_close()
     xtappexitflag()
 end
 
-local ui = [[
+local start_dir = cfg.music_dir or os.getenv("HOME") or "."
+local ui = string.format([[
 (window :id "win" :title "XTCW Music Library" :width 1000 :height 680
   (grid :id "main" :weightx 1 :weighty 1
     (Wlabel :id "head" :label "MUSIC LIBRARY  ·  album = M3U playlist"
@@ -151,7 +159,7 @@ local ui = [[
        :gridx 0 :gridy 1 :gridWidth 4 :weightx 1 :weighty 1 :fill 3
        :columnCount 4
        :columnTitles "Album / Alias\tTracks\tSource\tType"
-       :columnWidths "0,70,420,100"
+       :columnWidths "0,70,360,160"
        :columnAligns "0,2,0,1"
        :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8
        :on-row-activated "LUA(on_album_select)")
@@ -162,12 +170,13 @@ local ui = [[
        :columnWidths "40,260,160,160,0"
        :columnAligns "2,0,0,0,0"
        :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8)
-    (WLineEdit :id "path" :label "" :placeholder "Music directory to add…"
-       :gridx 0 :gridy 3 :gridWidth 2 :weightx 1 :weighty 0 :fill 3)
-    (Wbutton :id "add" :label "ADD DIRECTORY"
-       :gridx 2 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_add)")
+    (file-selector :id "dirchooser" :label "ADD DIRECTORY…"
+       :title "Add Music Directory" :directory %s :pattern "*" :selectDirs 1
+       :folderIcon "../LuaRunner/folder.svg" :fileIcon "../LuaRunner/file.svg"
+       :gridx 0 :gridy 3 :gridWidth 2 :weightx 1 :weighty 0 :fill 3
+       :callback "LUA(on_add)")
     (Wbutton :id "rescan" :label "RESCAN"
-       :gridx 3 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rescan)")
+       :gridx 2 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rescan)")
     (WLineEdit :id "alias" :label "" :placeholder "Album alias…"
        :gridx 0 :gridy 4 :gridWidth 2 :weightx 1 :weighty 0 :fill 3)
     (Wbutton :id "rename" :label "RENAME"
@@ -180,7 +189,7 @@ local ui = [[
     (Wbutton :id "close" :label "CLOSE"
        :gridx 3 :gridy 5 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_close)")
   ))
-]]
+]], string.format("%q", start_dir))
 
 local ok, err = lui.run(ui)
 if not ok then error("library_ui: " .. tostring(err)) end

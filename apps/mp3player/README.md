@@ -612,12 +612,14 @@ GUI:
 - Album-Liste: Alias, Tracks, Quelle, Typ (`m3u`/`generated`)
 - Track-Liste: `#`, Titel, Artist, Album, Pfad
 - Buttons:
-  - `ADD DIRECTORY`
+  - `ADD DIRECTORY…` (öffnet `WfileSelector`/`WfileChooser` im
+    Verzeichnismodus `selectDirs`; Start im konfigurierten `music_dir`,
+    OK übernimmt das aktuelle Verzeichnis)
   - `RESCAN`
   - `RENAME`
   - `REMOVE`
   - `CLOSE`
-- Pfad- und Alias-Eingabe über `WLineEdit`
+- Alias-Eingabe über `WLineEdit`
 - Alben/Tracks über `WListView`
 - läuft ohne Audio-Engine und ohne Player-Prozess
 
@@ -1174,8 +1176,13 @@ make -C apps/mp3player/c
 
 - ermittelt `ROOT`
 - exportiert `MP3PLAYER_ROOT`
-- setzt `MP3PLAYER_CONFIG` (Argument oder Default)
-- baut `mp3fft.so` bei Bedarf
+- setzt `MP3PLAYER_CONFIG` (Argument, geerbte Umgebung oder Default)
+- baut `mp3fft.so` und `mp3engine.so` bei Bedarf
+- prüft die Audio-Kette mit einem kurzen Test-Playback (ca. 0,05 s Stille,
+  2 s Timeout). Hängt der PipeWire-/Pulse-Server, kommt eine Warnung mit dem
+  passenden Neustart-Befehl, z. B.
+  `systemctl --user restart pipewire.service pipewire-pulse.service filter-chain.service`.
+  Der Check lässt sich mit `MP3PLAYER_SKIP_AUDIO_CHECK=1` überspringen.
 - startet `run_lui.sh apps/mp3player/main.lua`
   mit `-themeFile apps/mp3player/theme.hdf -theme default`
 

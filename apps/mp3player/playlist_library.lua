@@ -20,6 +20,12 @@ local function exists(path)
     return false
 end
 
+function M.is_directory(path)
+    if not path or path == "" then return false end
+    local ok = os.execute("test -d " .. shquote(path))
+    return ok == true or ok == 0
+end
+
 local function basename(path)
     return (tostring(path or ""):match("([^/]+)$")) or tostring(path or "")
 end
@@ -244,7 +250,9 @@ end
 
 function M.add_directory(cfg, dir)
     dir = canonical(dir)
-    if not exists(dir) then return nil, "directory not found: " .. tostring(dir) end
+    if not M.is_directory(dir) then
+        return nil, "directory not found: " .. tostring(dir)
+    end
 
     local data, lerr = M.load(cfg)
     if not data then return nil, lerr end

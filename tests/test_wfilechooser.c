@@ -478,6 +478,23 @@ int main(int argc, char **argv)
         send_wm_delete(shell);
         assert(selector_cancel_count == 3);
         assert(XtGetKeyboardFocusWidget(toplevel) == fs);
+
+        /* selectDirs: OK without a row accepts the current directory. */
+        {
+            int before = selector_accept_count;
+            XtVaSetValues(fs, "selectDirs", 1, NULL);
+            ch = open_selector(fs, dir);
+            assert(((WfileChooserWidget)ch)->wfileChooser.selectDirs == True);
+            XtVaSetValues(((WfileChooserWidget)ch)->wfileChooser.list,
+                          "selected", -1, NULL);
+            pump();
+            press_ok(ch);
+            assert(selector_accept_count == before + 1);
+            assert(strcmp(selector_accepted, dir) == 0);
+            assert(strcmp(((WfileSelectorWidget)fs)->wfileSelector.selectedPath,
+                          dir) == 0);
+            XtVaSetValues(fs, "selectDirs", 0, NULL);
+        }
     }
 
     chmod(noread, 0700);

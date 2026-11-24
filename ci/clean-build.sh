@@ -74,6 +74,12 @@ fi
 
 echo "### BUILD OK"
 
+if [ -d apps/mp3player/c ]; then
+    echo "### app modules: mp3fft.so mp3engine.so mp3engine_test"
+    make -C apps/mp3player/c clean
+    make -C apps/mp3player/c mp3fft.so mp3engine.so mp3engine_test
+fi
+
 if [ "${RUN_TESTS:-0}" = "1" ]; then
     echo "### tests: xvfb-run -a ./tests/run_all_tests.sh"
     set +e

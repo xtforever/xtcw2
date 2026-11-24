@@ -381,6 +381,36 @@ int main(int argc, char **argv)
         assert(lww->wListView.col_w[0] >= lww->wListView.minColumnWidth);
     }
 
+    /* Between two fixed columns the drag redistributes the width: the left
+     * column shrinks and the right column grows by the same amount, while
+     * the weighted first column keeps its width. */
+    {
+        XEvent ev;
+        int c0, c1, c2, sep;
+
+        c0 = lww->wListView.col_w[0];
+        c1 = lww->wListView.col_w[1];
+        c2 = lww->wListView.col_w[2];
+        sep = lww->wListView.col_x[1] + c1 - lww->wListView.top_x;
+
+        memset(&ev, 0, sizeof ev);
+        ev.xbutton.x = sep;
+        ev.xbutton.y = 2;
+        ev.xbutton.time = 3000;
+        XtCallActionProc(lv, "click", (XEvent *)&ev, NULL, 0);
+        pump();
+        ev.xmotion.x = sep - 20;
+        ev.xmotion.y = 2;
+        XtCallActionProc(lv, "motion", (XEvent *)&ev, NULL, 0);
+        pump();
+        XtCallActionProc(lv, "release", NULL, NULL, 0);
+        pump();
+
+        assert(lww->wListView.col_w[0] == c0);
+        assert(lww->wListView.col_w[1] == c1 - 20);
+        assert(lww->wListView.col_w[2] == c2 + 20);
+    }
+
     /* Regression: the full-pixmap clear must use C_BG, not the last row's
      * background.  A short list leaves an empty area below the rows; select
      * the last row so draw_rows() leaves the shared GC at C_SEL_BG, then

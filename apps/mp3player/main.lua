@@ -293,6 +293,13 @@ function on_quit()
     xtappexitflag()
 end
 
+-- The LUI lifecycle calls on_close() for WM_DELETE_WINDOW.  Stop the audio
+-- engine before the widget tree is destroyed so no thread keeps running (or
+-- blocks the join in __gc) after the window is gone.
+function on_close()
+    on_quit()
+end
+
 local ui = string.format([[
 (WAudioChassis :id "chassis" :title "XTCW MP3 Player" :width %d :height %d :chassisWidth %d :chassisHeight %d
     (WVfdDisplay :id "vfd" :x 36 :y 36 :width 1088 :height 178

@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git ca-certificates \
         libx11-dev libxt-dev libxaw7-dev libxmu-dev libxft-dev \
         libfontconfig1-dev libxrender-dev libxpm-dev libxext-dev \
-        libcairo2-dev liblua5.3-dev lua5.3 lua-lpeg \
+        libcairo2-dev libharfbuzz-dev liblua5.3-dev lua5.3 lua-lpeg \
+        libmpg123-dev libpulse-dev libmysqlclient-dev \
         xvfb x11-utils fontconfig fonts-dejavu-core fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 

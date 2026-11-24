@@ -8,6 +8,8 @@
 @var String pattern = <String> "*"
 @ show dot files
 @var Boolean showHidden = False
+@ accept a directory instead of a file
+@var Boolean selectDirs = False
 @ popup size (clamped to 80% of the parent and the screen work area)
 @var Dimension popupWidth = 520
 @var Dimension popupHeight = 460
@@ -98,6 +100,7 @@
                   "directory", $directory ? $directory : ".",
                   "pattern", $pattern ? $pattern : "*",
                   "showHidden", $showHidden,
+                  "selectDirs", $selectDirs,
                   "folderIcon", $folderIcon ? $folderIcon : "",
                   "fileIcon", $fileIcon ? $fileIcon : "",
                   NULL);

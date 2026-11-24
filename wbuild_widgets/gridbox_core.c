@@ -1309,6 +1309,11 @@ _CvtStringToFillType(dpy, args, num_args, fromVal, toVal, data)
       if( toVal->size < sizeof(fillType) )
 	return False ;
       *((FillType *)toVal->addr) = fillType ;
+      /* XtConvertAndStore may have supplied a larger scratch buffer
+       * (e.g. 128 bytes).  Report the actual converted size; otherwise
+       * xt_bridge treats the value as a large struct and passes a pointer
+       * instead of the FillType integer to XtCreateWidget. */
+      toVal->size = sizeof(fillType) ;
     }
     else
     {

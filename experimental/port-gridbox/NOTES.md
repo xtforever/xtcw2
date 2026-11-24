@@ -155,12 +155,17 @@ active.
 - **Resource class for `defaultDistance`:** wbuild would derive
   `XtCDefaultDistance` from the resource name. The core table keeps the original
   `XtCThickness` and the wrapper installs it in `class_initialize`.
-- **String → `FillType` converter:** the converter itself works. The earlier
-  failure was a caller/API issue: raw `XtNfill, "both"` arguments are copied by
-  Xt as raw `XtArgVal` values and never passed through the converter. Callers
-  must use `XtVaTypedArg`. The active tests and the experiment now do so; the
-  converter's `toVal->size` handling was also corrected. A raw string still
-  stores a truncated pointer, which is why the old test looked broken.
+- **String → `FillType` converter:** the earlier failure was a caller/API
+  issue: raw `XtNfill, "both"` arguments are copied by Xt as raw `XtArgVal`
+  values and never passed through the converter. Callers must use
+  `XtVaTypedArg`. The active tests and the experiment now do so.
+  The converter must also set `toVal->size = sizeof(FillType)` **after**
+  writing into a caller-provided buffer. `commander/xt_bridge.c` passes a
+  128-byte scratch buffer; leaving the size at 128 made the bridge treat the
+  value as a struct and pass a pointer, so Gridbox constraints stored an
+  address instead of `FillBoth` and LUI grids collapsed to their preferred
+  width. Fixed in both the production and experiment copies; regression test:
+  `tests/test_gridbox_layout.c`.
 - **Gridbox subclasses:** `Wls`, `MessageBox`, `WfileChooser`, `ScrolledCanvas`,
   `Radio2`, `SelectReq`, `WlsMulti` were dry-run regenerated and compiled
   against the generated header. A production replacement still requires the

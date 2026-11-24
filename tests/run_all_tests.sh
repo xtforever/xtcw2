@@ -154,6 +154,9 @@ xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wcheckbox"
 echo "19j. test_wformlayout (headless Xvfb)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wformlayout"
 
+echo "19j2. test_gridbox_layout (FillType converter + weighted columns)"
+xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_gridbox_layout"
+
 echo "19k. test_wtooltip (headless Xvfb)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wtooltip"
 

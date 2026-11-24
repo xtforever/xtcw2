@@ -23,6 +23,7 @@
 #include <pulse/simple.h>
 #include <pulse/error.h>
 
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -90,6 +91,119 @@ static void set_error(Engine *e, const char *msg)
     snprintf(e->error, sizeof e->error, "%s", msg ? msg : "engine error");
     e->state = ST_ERROR;
     pthread_mutex_unlock(&e->lock);
+}
+
+static int engine_quit(Engine *e)
+{
+    pthread_mutex_lock(&e->lock);
+    int quit = e->quit;
+    pthread_mutex_unlock(&e->lock);
+    return quit;
+}
+
+/*
+ * pa_simple_new() talks to the PulseAudio daemon synchronously and can block
+ * forever when the server accepts the socket but never answers.  Do the
+ * connect in a helper thread so the engine thread (and therefore close /
+ * stop) stays responsive.  On timeout the helper is detached; if it ever
+ * finishes it frees the connection and its own state.
+ */
+typedef struct {
+    pa_sample_spec ss;
+    char sink[256];
+    pa_simple *pa;
+    int err;
+    int done;
+    int abandoned;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+} PaConnect;
+
+static void *pa_connect_thread(void *arg)
+{
+    PaConnect *c = (PaConnect *)arg;
+    int err = 0;
+    pa_simple *pa = pa_simple_new(NULL, "mp3engine", PA_STREAM_PLAYBACK,
+                                  c->sink[0] ? c->sink : NULL, "mp3player",
+                                  &c->ss, NULL, NULL, &err);
+
+    pthread_mutex_lock(&c->lock);
+    c->pa = pa;
+    c->err = err;
+    c->done = 1;
+    int abandoned = c->abandoned;
+    pthread_cond_signal(&c->cond);
+    pthread_mutex_unlock(&c->lock);
+
+    if (abandoned) {
+        if (pa) pa_simple_free(pa);
+        pthread_cond_destroy(&c->cond);
+        pthread_mutex_destroy(&c->lock);
+        free(c);
+    }
+    return NULL;
+}
+
+static pa_simple *pa_connect(Engine *e, const pa_sample_spec *ss,
+                             int *err, int timeout_ms)
+{
+    PaConnect *c = calloc(1, sizeof *c);
+    if (!c) {
+        *err = PA_ERR_INTERNAL;
+        return NULL;
+    }
+    c->ss = *ss;
+    snprintf(c->sink, sizeof c->sink, "%s", e->sink);
+    pthread_mutex_init(&c->lock, NULL);
+    pthread_cond_init(&c->cond, NULL);
+
+    pthread_t th;
+    if (pthread_create(&th, NULL, pa_connect_thread, c) != 0) {
+        pthread_cond_destroy(&c->cond);
+        pthread_mutex_destroy(&c->lock);
+        free(c);
+        *err = PA_ERR_INTERNAL;
+        return NULL;
+    }
+
+    pa_simple *pa = NULL;
+    int done;
+    int remaining = timeout_ms;
+    pthread_mutex_lock(&c->lock);
+    while (!c->done && remaining > 0) {
+        if (engine_quit(e)) break;
+        int slice = remaining > 100 ? 100 : remaining;
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += (long)slice * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000L;
+        }
+        int rc = pthread_cond_timedwait(&c->cond, &c->lock, &ts);
+        if (rc == ETIMEDOUT) remaining -= slice;
+        else if (rc != 0) break;
+    }
+    done = c->done;
+    pa = c->pa;
+    *err = c->err;
+    if (!done) {
+        /* The helper will see abandoned and release c when it finishes. */
+        c->abandoned = 1;
+    }
+    pthread_mutex_unlock(&c->lock);
+
+    if (!done) {
+        pthread_detach(th);
+        *err = engine_quit(e) ? PA_ERR_CONNECTIONTERMINATED : PA_ERR_TIMEOUT;
+        return NULL;
+    }
+
+    pthread_join(th, NULL);
+    pthread_cond_destroy(&c->cond);
+    pthread_mutex_destroy(&c->lock);
+    free(c);
+    return pa;
 }
 
 static void biquad_peaking(Biquad *b, double fs, double f, double gain_db, double q)
@@ -277,11 +391,9 @@ static void *engine_thread(void *arg)
         ss.format = PA_SAMPLE_FLOAT32LE;
         ss.rate = (uint32_t)rate;
         ss.channels = (uint8_t)channels;
-        pa = pa_simple_new(NULL, "mp3engine", PA_STREAM_PLAYBACK,
-                           e->sink[0] ? e->sink : NULL, "mp3player", &ss,
-                           NULL, NULL, &err);
+        pa = pa_connect(e, &ss, &err, 2000);
         if (!pa) {
-            set_error(e, pa_strerror(err));
+            if (!engine_quit(e)) set_error(e, pa_strerror(err));
             goto done;
         }
     }
@@ -421,7 +533,7 @@ static void *engine_thread(void *arg)
 
 done:
     if (pa) {
-        pa_simple_drain(pa, NULL);
+        if (!engine_quit(e)) pa_simple_drain(pa, NULL);
         pa_simple_free(pa);
     }
     if (mh) {

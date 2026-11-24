@@ -153,6 +153,8 @@
 @var int resize_col
 @var int resize_start_x
 @var int resize_start_w
+@var int resize_right_col
+@var int resize_right_start_w
 @var int *drag_widths
 @var int drag_n
 @var Cursor resize_cursor
@@ -181,7 +183,22 @@
         $resize_col = rc;
         $resize_start_x = mx;
         $resize_start_w = $col_w[rc];
+        /* Between two fixed columns, move the separator: the left column
+         * shrinks by the same amount the right column grows.  The weighted
+         * column keeps its width. */
+        $resize_right_col = -1;
+        if (rc + 1 < $ncols && effective_width($, rc) > 0 &&
+            effective_width($, rc + 1) > 0) {
+          $resize_right_col = rc + 1;
+          $resize_right_start_w = $col_w[rc + 1];
+        }
         set_resize_cursor($, 1);
+        /* Keep receiving motion events while the button is held, even when
+         * the pointer leaves the list during a column drag. */
+        XtGrabPointer($, True,
+                      ButtonReleaseMask | ButtonMotionMask | PointerMotionMask,
+                      GrabModeAsync, GrabModeAsync, None, $resize_cursor,
+                      CurrentTime);
       }
       return;
     }
@@ -221,8 +238,10 @@
 @proc release
 {
   if (! $resizing) return;
+  XtUngrabPointer($, CurrentTime);
   $resizing = 0;
   $resize_col = -1;
+  $resize_right_col = -1;
   set_resize_cursor($, 0);
 }
 
@@ -233,11 +252,21 @@
   int my = event->xmotion.y;
 
   if ($resizing) {
-    int w = $resize_start_w + (mx - $resize_start_x);
+    int delta = mx - $resize_start_x;
+    int w = $resize_start_w + delta;
+    int rw = -1;
+    if ($resize_right_col >= 0) {
+      int total = $resize_start_w + $resize_right_start_w;
+      rw = $resize_right_start_w - delta;
+      if (w < $minColumnWidth) { w = $minColumnWidth; rw = total - w; }
+      if (rw < $minColumnWidth) { rw = $minColumnWidth; w = total - rw; }
+    }
     if (w < $minColumnWidth) w = $minColumnWidth;
     drag_widths_ensure($);
     if ($drag_widths && $resize_col >= 0 && $resize_col < $ncols) {
       $drag_widths[$resize_col] = w;
+      if ($resize_right_col >= 0 && $resize_right_col < $ncols)
+        $drag_widths[$resize_right_col] = rw;
       rebuild_columns($);
       $dirty = 1;
       relayout($);
@@ -418,6 +447,8 @@
   $resize_col = -1;
   $resize_start_x = 0;
   $resize_start_w = 0;
+  $resize_right_col = -1;
+  $resize_right_start_w = 0;
   $drag_widths = NULL;
   $drag_n = 0;
   $resize_cursor = XCreateFontCursor($dpy, XC_sb_h_double_arrow);
