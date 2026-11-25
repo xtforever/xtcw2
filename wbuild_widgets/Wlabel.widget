@@ -34,16 +34,41 @@
     }
 }
 
-@ Apply the theme UI font (font_ui) to this label.  Used by Wlabel and by
-@ subclasses (Wbutton, Wcheckbox) that override initialize.
+@ Resolve the label font.  |themeFont| names a theme key (font_ui,
+@ font_large, font_heading1, ...).  An explicit fontSize > 0 wins unless
+@ themeFont was set explicitly.  Used by Wlabel and by subclasses (Wbutton,
+@ Wcheckbox) that override initialize.
 @proc void wlabel_apply_theme_font($)
 {
     char face[128];
     int px = 0;
-    const char *spec = theme_font_spec();
+    const char *spec = NULL;
+    const char *key = $themeFont;
+    int theme_explicit = (key && *key && strcmp(key, "font_ui") != 0);
 
-    if ($useSmallFont && theme_str_defined("font_small"))
-        spec = theme_get_str("font_small");
+    if (theme_explicit) {
+        $theme_font_active = True;
+    } else if ($useSmallFont) {
+        $theme_font_active = True;
+        key = "font_small";
+    } else if ($theme_font_active) {
+        key = "font_ui";
+    } else if ($fontSize > 0 && $fontFace && *$fontFace) {
+        /* Explicit fontFace/fontSize: leave them alone. */
+        $theme_font_active = False;
+        return;
+    } else {
+        $theme_font_active = True;
+        key = "font_ui";
+    }
+
+    if (!key || !*key) key = "font_ui";
+    if (strcmp(key, "font-std") == 0) key = "font_ui";
+    else if (strcmp(key, "font-small") == 0) key = "font_small";
+    else if (strcmp(key, "font-large") == 0) key = "font_large";
+
+    if (theme_str_defined(key)) spec = theme_get_str(key);
+    if (!spec || !*spec) spec = theme_font_spec();
 
     if (theme_font_parts(spec, face, sizeof(face), &px)) {
         if (face[0]) {
@@ -64,14 +89,16 @@
 @PUBLIC
 @ a simple string. but double newlines define paragraphs
 @var String label = <String> NULL
-@ resolve font_small instead of font_ui (secondary/help text)
+@ legacy: resolve font_small instead of font_ui (will be removed)
 @var Boolean useSmallFont = FALSE
-@ freetype font name
+@ theme font key, e.g. font_ui, font_large, font_heading1
+@var String themeFont = <String> "font_ui"
+@ freetype font name (explicit; used when fontSize > 0)
 @var String fontFace = "Sans"
 @ HarfBuzz feature string, e.g. "smcp=1" for small caps
 @var String fontFeatures = ""
-@ default size
-@var int fontSize = 13
+@ default size; 0 means use themeFont
+@var int fontSize = 0
 @ default vertical padding around the re-tex line box (labels and buttons)
 @var Distance topGap = <String> "2.25pt"
 @var Distance bottomGap = <String> "2.25pt"
@@ -100,6 +127,8 @@
 @var String label_mem
 @ Owned storage for the theme UI font face (Xt borrows String resources).
 @var char fontFace_buf[128]
+@ true while fontFace/fontSize come from themeFont
+@var Boolean theme_font_active
 @var char fontFeatures_buf[256]
 @var double layout_x_offset_pt
 @var double layout_y_offset_pt
@@ -188,16 +217,27 @@
         size_changed = 1;
     }
 
+    if ($themeFont != $old$themeFont) {
+        $theme_font_active = True;
+        wlabel_apply_theme_font($);
+        redraw_flag = 1;
+        size_changed = 1;
+    }
     if ($fontFace != $old$fontFace) {
         if ($fontFace && *$fontFace) {
             strncpy($fontFace_buf, $fontFace, sizeof($fontFace_buf) - 1);
             $fontFace_buf[sizeof($fontFace_buf) - 1] = 0;
             $fontFace = $fontFace_buf;
         }
+        if (!$fontFace || !*$fontFace) $theme_font_active = True;
+        wlabel_apply_theme_font($);
         redraw_flag = 1;
         size_changed = 1;
     }
     if ($fontSize != $old$fontSize) {
+        if ($fontSize > 0) $theme_font_active = False;
+        else $theme_font_active = True;
+        wlabel_apply_theme_font($);
         redraw_flag = 1;
         size_changed = 1;
     }

@@ -5,7 +5,7 @@
 
 #include <xtcw/mls.h>
 #include <xtcw/xutil.h>
-#include <WcCreate.h>
+#include "wcl_compat.h"
 
 static int cb_list=0;
 static char* temp_str=0;
@@ -62,16 +62,10 @@ char* luaxt_pulldata( void )
 
 Widget luaxt_nametowidget(char *s)
 {
-    char buffer[4096];
-    if( is_empty(s) || (s[0] == '.' && s[1] == 0) ) return TopLevel;
-    if( strlen(s) >= sizeof(buffer)) return 0;
-    WcCleanName( s, buffer );
-    /* Check if the name matches the TopLevel widget itself */
-    if (strcmp(XtName(TopLevel), buffer) == 0) {
-        return TopLevel;
-    }
-    Widget w = WcFullNameToWidget( TopLevel, buffer );
-    if (!w) fprintf(stderr, "luaxt_nametowidget: widget %s (%s) NOT FOUND\n", s, buffer);
+    Widget w = lui_widget_by_name(s);
+    if (!w)
+        fprintf(stderr, "luaxt_nametowidget: widget %s NOT FOUND\n",
+                s ? s : "(null)");
     return w;
 }
 

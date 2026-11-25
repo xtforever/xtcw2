@@ -27,7 +27,7 @@ export LDFLAGS += -L$(libdir) $(shell pkg-config --libs cairo cairo-xlib) $(TEXT
 .PHONY: all nanosvg plainc_headers wcl core retex widgets commander tests clean distclean run_tests build_tools libxtcw utf8 utf32
 
 # Build the proven core and the commander_runner Lua/Xt application
-all: nanosvg plainc_headers build_tools widgets wcl core retex libxtcw commander tests
+all: nanosvg plainc_headers build_tools widgets core retex libxtcw commander tests
 
 nanosvg:
 	$(MAKE) -C LuaRunner/nanosvg/src
@@ -64,7 +64,7 @@ utf32: utf8
 	$(MAKE) -C utils/utf32 install
 
 # core depends on widget headers (e.g., focus-group.c needs Wheel.h)
-core: wcl widgets utf8 utf32
+core: widgets utf8 utf32
 	mkdir -p $(incdir)
 	cp -rp XPM $(incdir)/
 	$(MAKE) -C utils

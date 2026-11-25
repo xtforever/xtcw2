@@ -155,39 +155,40 @@ local ui = string.format([[
     (Wlabel :id "head" :label "MUSIC LIBRARY  ·  album = M3U playlist"
             :gridx 0 :gridy 0 :gridWidth 4 :weightx 1 :weighty 0 :fill 3
             :fontSize 18 :fontFace "DejaVu Sans" :fg_norm "#8ff7ff" :bg_norm "#141210")
-    (WListView :id "albums"
-       :gridx 0 :gridy 1 :gridWidth 4 :weightx 1 :weighty 1 :fill 3
-       :columnCount 4
-       :columnTitles "Album / Alias\tTracks\tSource\tType"
-       :columnWidths "0,70,360,160"
-       :columnAligns "0,2,0,1"
-       :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8
-       :on-row-activated "LUA(on_album_select)")
-    (WListView :id "tracks"
-       :gridx 0 :gridy 2 :gridWidth 4 :weightx 1 :weighty 1 :fill 3
-       :columnCount 5
-       :columnTitles "#\tTitle\tArtist\tAlbum\tPath"
-       :columnWidths "40,260,160,160,0"
-       :columnAligns "2,0,0,0,0"
-       :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8)
+    (splitter :id "split" :orientation "horizontal" :fraction 0.5
+              :dividerWidth 6 :background "#2a2622"
+              :gridx 0 :gridy 1 :gridWidth 4 :weightx 1 :weighty 1 :fill 3
+      (WListView :id "albums"
+         :columnCount 4
+         :columnTitles "Album / Alias\tTracks\tSource\tType"
+         :columnWidths "0,70,360,160"
+         :columnAligns "0,2,0,1"
+         :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8
+         :on-row-activated "LUA(on_album_select)")
+      (WListView :id "tracks"
+         :columnCount 5
+         :columnTitles "#\tTitle\tArtist\tAlbum\tPath"
+         :columnWidths "40,260,160,160,0"
+         :columnAligns "2,0,0,0,0"
+         :showHeader 1 :gridLines 1 :alternateRows 1 :visibleRows 8))
     (file-selector :id "dirchooser" :label "ADD DIRECTORY…"
        :title "Add Music Directory" :directory %s :pattern "*" :selectDirs 1
        :folderIcon "../LuaRunner/folder.svg" :fileIcon "../LuaRunner/file.svg"
-       :gridx 0 :gridy 3 :gridWidth 2 :weightx 1 :weighty 0 :fill 3
+       :gridx 0 :gridy 2 :gridWidth 2 :weightx 1 :weighty 0 :fill 3
        :callback "LUA(on_add)")
     (Wbutton :id "rescan" :label "RESCAN"
-       :gridx 2 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rescan)")
+       :gridx 2 :gridy 2 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rescan)")
     (WLineEdit :id "alias" :label "" :placeholder "Album alias…"
-       :gridx 0 :gridy 4 :gridWidth 2 :weightx 1 :weighty 0 :fill 3)
+       :gridx 0 :gridy 3 :gridWidth 2 :weightx 1 :weighty 0 :fill 3)
     (Wbutton :id "rename" :label "RENAME"
-       :gridx 2 :gridy 4 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rename)")
+       :gridx 2 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_rename)")
     (Wbutton :id "remove" :label "REMOVE"
-       :gridx 3 :gridy 4 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_remove)")
+       :gridx 3 :gridy 3 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_remove)")
     (Wlabel :id "status" :label "Add a directory or select an album."
-            :gridx 0 :gridy 5 :gridWidth 3 :weightx 1 :weighty 0 :fill 3
+            :gridx 0 :gridy 4 :gridWidth 3 :weightx 1 :weighty 0 :fill 3
             :fontSize 12 :fontFace "DejaVu Sans Mono" :fg_norm "#d8b06a" :bg_norm "#141210")
     (Wbutton :id "close" :label "CLOSE"
-       :gridx 3 :gridy 5 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_close)")
+       :gridx 3 :gridy 4 :weightx 0 :weighty 0 :fill 1 :callback "LUA(on_close)")
   ))
 ]], string.format("%q", start_dir))
 

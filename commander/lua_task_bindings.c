@@ -11,7 +11,6 @@
 #include <errno.h>
 #include "mls.h"
 #include "m_tool.h"
-#include <WcCreate.h>
 #include <X11/Intrinsic.h>
 #include <X11/StringDefs.h>
 

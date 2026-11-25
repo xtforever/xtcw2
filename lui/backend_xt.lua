@@ -144,7 +144,7 @@ end
 -- Track if we're building the first widget under the root shell
 local first_widget_under_root = true
 
-function M.build(node, parent_path)
+function M.build(node, parent_widget)
     if type(node) ~= 'table' then return end
     
     local tag = node[1]
@@ -175,12 +175,12 @@ function M.build(node, parent_path)
     local class = def.class
 
     local shell_name = _G.__shell_name__ or 'luarunner'
-    local parent = (parent_path == nil or parent_path == '' or parent_path == '.') and shell_name or parent_path
+    local parent = parent_widget or shell_name
 
     -- Special handling for the first widget under the root shell:
     -- - topLevelShellWidgetClass should become a managed container (Gridbox)
     -- - This container becomes the managed child of the appShell
-    if first_widget_under_root and parent == shell_name then
+    if first_widget_under_root and type(parent) == 'string' and parent == shell_name then
         first_widget_under_root = false
         if class == 'topLevelShellWidgetClass' or class == 'applicationShellWidgetClass' then
             -- Convert shell class to a container class for the first managed widget
@@ -207,13 +207,8 @@ function M.build(node, parent_path)
         widgets_by_id[id] = w
     end
 
-    local current_path = id
-    if parent ~= 'luarunner' then
-        current_path = parent .. '.' .. id
-    end
-
     for _, child in ipairs(children_nodes) do
-        M.build(child, current_path)
+        M.build(child, w)
     end
     
     return w

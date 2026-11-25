@@ -2,13 +2,13 @@ CC ?= gcc
 CFLAGS += -fms-extensions -I. -Iutf8 -Iutf32 -I$(incdir) -I$(incdir)/xtcw
 
 # List of core objects from the original makefile_library
-OBJS = mls.o m_tool.o conststr.o m_table.o
+OBJS = mls.o m_tool.o conststr.o m_table.o mapag_compat.o
 OBJS += ptable.o
 OBJS += rtable.o
 OBJS += focus-group.o converters-xft.o xutil.o
 OBJS += ini_parse.tab.o ini_lex.lex.o ini_read2.o
 OBJS += njson_parse.tab.o njson_lex.lex.o njson_read.o
-OBJS += converters.o util.o xlayout.o wcreg2.o xprint2.o
+OBJS += converters.o util.o xlayout.o wcreg2.o wcl_compat.o xprint2.o
 OBJS += micro_vars.o form_parse.o parser_util.o communication.o socket_log.o
 OBJS += theme.o theme_parse.o
 OBJS += XCC.o long.o icon.o choosecol.o strarray.o StrToPmap.o

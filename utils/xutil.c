@@ -2,7 +2,7 @@
 #include <math.h>
 #include "mls.h"
 #include <assert.h>
-#include "WcCreateP.h"
+#include "wcl_compat.h"
 #include <X11/IntrinsicP.h> /*  XtTypedArg */
 #include <X11/StringDefs.h>
 
@@ -358,8 +358,7 @@ Widget XtArgCreateWidget(int name, int widget_class_name, Widget parent, int key
 	TRACE(2, "Create Widget (class: name) %s: %s", m_str(widget_class_name), m_str(name) );
 	/* create widget: lookup WidgetClass by lowercase(ClassName) */
 	XtAppContext app = XtWidgetToApplicationContext( parent );
-	XrmQuark q = XrmStringToQuark(m_str(widget_class_name));
-	WidgetClass class = WcMapClassFind( app, (intptr_t) q );
+	WidgetClass class = lui_find_class( app, m_str(widget_class_name) );
 	if( !class ) {		/* exit if class not found */
 		ERR("Widget class not found. Resource: %s", m_str(widget_class_name) );
 	}

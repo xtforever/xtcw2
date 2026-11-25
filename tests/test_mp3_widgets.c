@@ -2,10 +2,12 @@
 #include <X11/Intrinsic.h>
 #include <X11/StringDefs.h>
 #include <X11/Shell.h>
+#include <cairo.h>
 #include <xtcw/register_wb.h>
 #include <xtcw/WAudioChassis.h>
 #include <xtcw/WSpectrum.h>
 #include <xtcw/WVuMeter.h>
+#include <xtcw/WVuMeterP.h>
 #include <xtcw/WSeekBar.h>
 #include <xtcw/WVfdDisplay.h>
 #include <xtcw/WTransportButton.h>
@@ -15,6 +17,23 @@
 #include "theme.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+
+static void done_cb(XtPointer client, XtIntervalId *id)
+{
+    *(Boolean *)client = True;
+}
+
+static void pump_for(XtAppContext app, unsigned long ms)
+{
+    Boolean done = False;
+    XtAppAddTimeOut(app, ms, done_cb, &done);
+    while (!done) {
+        while (XtAppPending(app))
+            XtAppProcessEvent(app, XtIMAll);
+        if (!done) usleep(1000);
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -65,10 +84,12 @@ int main(int argc, char **argv)
         XtNlabel, "LEFT",
         XtNlevel, 0,
         XtNpeak, 0,
+        XtNpeakHoldMs, 100,
         XtNtransparent, True,
         NULL);
 
     XtRealizeWidget(top);
+    pump_for(app, 100);
 
     int fail = 0;
     String levels = NULL, label = NULL;
@@ -93,6 +114,26 @@ int main(int argc, char **argv)
     XtVaGetValues(vu, XtNtransparent, &transparent, NULL);
     if (level != 0 || peak != 0 || w != 400 || h != 84 || !transparent) {
         printf("FAIL: vu geometry/values\n"); fail = 1;
+    }
+
+    /* Peak hold: a transient stays for peakHoldMs, then falls back. */
+    WVuMeterWidget vuw = (WVuMeterWidget)vu;
+    XtVaSetValues(vu, XtNpeak, 100, NULL);
+    pump_for(app, 20);
+    if (vuw->wVuMeter.hold_peak != 100) {
+        printf("FAIL: vu peak hold did not latch (%d)\n", vuw->wVuMeter.hold_peak);
+        fail = 1;
+    }
+    XtVaSetValues(vu, XtNpeak, -600, NULL);
+    pump_for(app, 20);
+    if (vuw->wVuMeter.hold_peak != 100) {
+        printf("FAIL: vu peak hold expired too early (%d)\n", vuw->wVuMeter.hold_peak);
+        fail = 1;
+    }
+    pump_for(app, 150);
+    if (vuw->wVuMeter.hold_peak != -600) {
+        printf("FAIL: vu peak hold did not expire (%d)\n", vuw->wVuMeter.hold_peak);
+        fail = 1;
     }
 
     int pos = 0, dur = 0, scorner = 0;

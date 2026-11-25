@@ -4,8 +4,7 @@
 #include <X11/StringDefs.h>
 #include <X11/IntrinsicP.h>
 #include <X11/ConstrainP.h>
-#include <WcCreate.h>
-#include <WcCreateP.h>
+#include "wcl_compat.h"
 #include "xtcw/KaroEd.h"
 #include "mls.h"
 #include "xt_error.h"
@@ -139,8 +138,8 @@ Widget luaarg_to_widget(lua_State *L, int index) {
     if (w != NULL) {
         return w;
     }
-    /* Fall back to Wc lookup */
-    w = luaxt_nametowidget((char*)s);
+    /* Fall back to the minimal name registry. */
+    w = lui_widget_by_name(s);
     if (w == NULL) {
         fprintf(stderr, "widget '%s' not found\n", s);
     }
@@ -217,6 +216,10 @@ static int TypedArgToArg(Widget widget, XtTypedArgList typed_arg, ArgList arg_re
     memory_return->value = (XtArgVal)NULL;
     if (strcmp(to_type, XtRString) == 0) {
         arg_return->value = (XtArgVal)to_val.addr;
+    } else if (strcmp(to_type, XtRCallback) == 0) {
+        /* The converter returns a pointer to an XtCallbackRec* value.
+         * Copy the pointer itself, not the pointer variable. */
+        arg_return->value = (XtArgVal)(*(XtCallbackList *)to_val.addr);
     } else {
         if (to_val.size == sizeof(long))
             arg_return->value = (XtArgVal)*(long*)to_val.addr;
@@ -265,6 +268,9 @@ int xtcreate_lua(lua_State *L) {
     int num_args = lua_gettop(L);
     if (num_args < 3) return 0;
     for (int i = 1; i <= num_args; i++) {
+        /* The parent (argument 3) may be a Widget light userdata. */
+        if (i == 3 && lua_isuserdata(L, i))
+            continue;
         const char *s = luastring(L, i);
         if (s == NULL) {
             fprintf(stderr, "argument %d must be a string\n", i);
@@ -275,12 +281,13 @@ int xtcreate_lua(lua_State *L) {
     const char *class_name = luastring(L, 2);
     Widget parent = luaarg_to_widget(L, 3);
     if (parent == NULL) {
+        fprintf(stderr, "xtcreate: parent not found for '%s'\n", name);
         goto fail;
     }
-    XrmQuark class_quark = WcStringToQuark((char*)class_name);
     XtAppContext app = XtWidgetToApplicationContext(parent);
-    WidgetClass class = WcMapClassFind(app, (intptr_t)class_quark);
+    WidgetClass class = lui_find_class(app, class_name);
     if (class == NULL) {
+        fprintf(stderr, "xtcreate: class '%s' not found\n", class_name);
         goto fail;
     }
     int pairs = (num_args - 3) / 2;
@@ -327,6 +334,7 @@ int xtcreate_lua(lua_State *L) {
     }
     if (arg_list) m_free(arg_list);
     register_widget(name, w);
+    lui_register_widget(name, w);
     XtManageChild(w);
     lua_pushlightuserdata(L, w);
     return 1;
@@ -375,7 +383,7 @@ int xtgetvalue_lua(lua_State *L) {
     Widget w = luaarg_to_widget(L, 1);
     const char *res = luastring(L, 2);
     if (!w || !res) return 0;
-    String res_type = WcGetResourceType(w, (char*)res);
+    String res_type = lui_get_resource_type(w, res);
     if (res_type == NULL) {
         lua_pushnil(L);
         return 1;
@@ -397,7 +405,7 @@ int xtgetvalue_lua(lua_State *L) {
         if (val) lua_pushstring(L, val);
         else lua_pushnil(L);
     }
-    /* WcGetResourceType returns an XtNewString copy. */
+    /* lui_get_resource_type returns an XtNewString copy. */
     XtFree(res_type);
     return 1;
 }

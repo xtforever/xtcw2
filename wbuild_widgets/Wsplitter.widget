@@ -43,6 +43,7 @@
 @proc resize
 {
     do_layout($);
+    draw_divider($);
 }
 
 @proc change_managed
@@ -73,6 +74,13 @@
         $dragging = TRUE;
         $dragStartPos = $vertical ? x : y;
         $dragStartFraction = $fraction;
+        /* Keep receiving motion events while the button is held, even when
+         * the pointer moves over the child panes or leaves the splitter. */
+        XtGrabPointer($, False,
+                      ButtonReleaseMask | ButtonMotionMask | PointerMotionMask,
+                      GrabModeAsync, GrabModeAsync, None,
+                      $vertical ? $h_resize_cursor : $v_resize_cursor,
+                      CurrentTime);
     }
 }
 
@@ -95,6 +103,8 @@
 
 @proc end_drag
 {
+    if ($dragging)
+        XtUngrabPointer($, CurrentTime);
     $dragging = FALSE;
     update_cursor($, event->xbutton.x, event->xbutton.y);
 }
@@ -114,9 +124,9 @@
 
 @proc int divider_position($)
 {
-    if ($vertical)
-        return ($width - $dividerWidth) * $fraction / 1000;
-    return ($height - $dividerWidth) * $fraction / 1000;
+    int span = ($vertical ? $width : $height) - $dividerWidth;
+    if (span < 0) span = 0;
+    return span * $fraction / 1000;
 }
 
 @proc int on_divider($, int x, int y)
@@ -183,6 +193,9 @@
     if ($vertical) {
         int w1 = divider_position($);
         int w2 = $width - div_w - w1;
+        /* Xt refuses to configure a child with zero width/height. */
+        if (w1 < 1) w1 = 1;
+        if (w2 < 1) w2 = 1;
 
         XtConfigureWidget(child1, 0, 0, w1, $height, child1->core.border_width);
         if (child2) {
@@ -191,6 +204,8 @@
     } else {
         int h1 = divider_position($);
         int h2 = $height - div_w - h1;
+        if (h1 < 1) h1 = 1;
+        if (h2 < 1) h2 = 1;
 
         XtConfigureWidget(child1, 0, 0, $width, h1, child1->core.border_width);
         if (child2) {
@@ -205,14 +220,14 @@
     
     Display *dpy = XtDisplay($);
     Window win = XtWindow($);
-    GC gc = DefaultGC(dpy, DefaultScreen(dpy));
     int div_pos = divider_position($);
 
-    /* Clear the divider area or draw a handle */
+    /* Clear the divider area to the widget background so the gap follows the
+     * theme.  Set :background in LUI for a visible divider. */
     if ($vertical)
-        XFillRectangle(dpy, win, gc, div_pos, 0, $dividerWidth, $height);
+        XClearArea(dpy, win, div_pos, 0, $dividerWidth, $height, False);
     else
-        XFillRectangle(dpy, win, gc, 0, div_pos, $width, $dividerWidth);
+        XClearArea(dpy, win, 0, div_pos, $width, $dividerWidth, False);
 }
 
 @IMPORTS

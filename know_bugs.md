@@ -4128,3 +4128,127 @@ the duration of the drag so motion events continue outside the list.
 
 **Files:** `apps/mp3player/library_ui.lua`, `wbuild_widgets/WListView.widget`,
 `tests/test_wlistview.c`
+
+## Wsplitter drag stopped over the child panes
+
+**Symptom:** the new splitter between the mp3player album and track tables did
+not move when dragged.  Only the initial `Btn1Down` reached the widget; motion
+and release events never fired its actions.
+
+**Cause:** `Wsplitter` called `XtGrabPointer(..., owner_events=True, ...)`.
+With `owner_events=True` X still reports pointer events to the window under the
+pointer.  Because the two list views are child windows of the splitter, the
+motion/release events went to the list views and the splitter never saw
+`Btn1Motion`/`Btn1Up`.  Additionally, `do_layout()` could pass a zero height to
+`XtConfigureWidget()` for a very small splitter, which Xt rejects.
+
+**Fix:** grab with `owner_events=False` so the drag events are reported
+relative to the splitter window, and ungrab on release.  Clamp the divider span
+and both pane sizes to at least 1 px.  The divider is cleared to the widget
+background with `XClearArea()` instead of being filled with the shared
+`DefaultGC`; the library sets `:background "#2a2622"` for a visible gap.
+
+**Files:** `wbuild_widgets/Wsplitter.widget`, `apps/mp3player/library_ui.lua`,
+`tests/test_wsplitter.c`, `tests/Makefile`, `tests/run_all_tests.sh`
+
+## mp3player: volume set before Play was lost
+
+**Symptom:** moving the volume fader before starting a track had no effect; the
+first Play used the volume from the config file (default 80) instead of the
+value just set on the fader.
+
+**Cause:** `main.lua:ensure_player()` applied `cfg.volume or 80` every time it
+started the player.  `on_volume()` had already updated `player.volume`, but
+`ensure_player()` overwrote it before `player:load()` created the DSP engine
+(or before mpg123 received the `V` command), so the stale config value won.
+
+**Fix:** the new `apps/mp3player/volume.lua` resolves the runtime
+`player.volume` first and only falls back to `cfg.volume`/80.  `ensure_player()`
+now uses it.  `tests/test_mp3_volume.lua` covers the runtime-wins case, zero,
+string values, config fallback and clamping.
+
+**Files:** `apps/mp3player/main.lua`, `apps/mp3player/volume.lua`,
+`tests/test_mp3_volume.lua`, `tests/run_all_tests.sh`
+
+
+## simpy: module 'bootstrap' not found
+
+**Symptom:** `run_simpy.sh` stopped with `LUI load error: ... module
+'bootstrap' not found`.
+
+**Cause:** `simpy.lua` required the shared `bootstrap` module before
+`package.path` contained `apps/mp3player`.  The bootstrap module sets the path
+itself, but it has to be findable first.
+
+**Fix:** set `root`, `package.path` and `package.cpath` at the top of
+`simpy.lua` before `require("bootstrap")`.
+
+**Files:** `apps/mp3player/simpy.lua`
+
+## WVuMeter peak hold was not implemented
+
+**Symptom:** the VU meter's peak marker followed the instantaneous peak and
+dropped immediately instead of holding for 1.5 s.
+
+**Cause:** `WVuMeter` documented a peak hold but only drew the current `peak`
+resource.  There was no hold state and no timer, so every 100 ms update moved
+the marker directly.
+
+**Fix:** added the public `peakHoldMs` resource (default 1500 ms) plus private
+`hold_peak`/`hold_timer`.  A new peak latches `hold_peak` and restarts the
+timer; the marker is drawn from `hold_peak`; when the timer expires it falls
+back to the current peak.  `tests/test_mp3_widgets.c` covers latch, hold and
+expiry with a short 100 ms hold.
+
+**Files:** `wbuild_widgets/WVuMeter.widget`, `tests/test_mp3_widgets.c`
+
+## Wlabel ignored explicit fontSize/fontFace when a theme was active
+
+**Symptom:** labels with `:fontSize 18 :fontFace "DejaVu Sans"` still rendered
+with the theme UI font (12 px).  In simpy both the album and title labels were
+12 px despite explicit sizes.
+
+**Cause:** `wlabel_apply_theme_font()` always applied `theme_font_spec()` (or
+`font_small` for `useSmallFont`) during initialize and on theme changes, so
+explicit font resources were overwritten.
+
+**Fix:** `Wlabel` now has a `themeFont` resource (default `font_ui`, direct
+theme key such as `font_large` or `font_heading1`) and `fontSize` defaults to
+0.  Precedence: explicit `themeFont` > `useSmallFont` > explicit `fontSize`
+(>0) > `font_ui` fallback.  A private `theme_font_active` flag keeps
+theme-derived fonts updating on theme changes while leaving explicit fonts
+alone.  `font-std`/`font-small`/`font-large` are accepted as aliases.
+
+**Files:** `wbuild_widgets/Wlabel.widget`,
+`tests/test_wlabel_theme_font.lua`, `tests/run_all_tests.sh`,
+`apps/mp3player/views/simpy_ui.lua`
+
+## xtcreate rejected a Widget parent (LUI parent userdata)
+
+**Symptom:** after switching LUI to pass the parent widget directly, nested
+widgets were all created as children of the root shell.  The log showed
+`argument 3 must be a string`.
+
+**Cause:** `xtcreate_lua()` validated every argument as a string before
+calling `luaarg_to_widget()`.  The new parent argument is a light userdata.
+
+**Fix:** skip the string check for argument 3 when it is userdata.  LUI now
+passes the actual parent widget, so `WcFullNameToWidget`/path lookup is no
+longer needed for widget creation.
+
+**Files:** `commander/xt_bridge.c`, `lui/backend_xt.lua`
+
+## XtRCallback conversion stored a pointer-to-pointer
+
+**Symptom:** `XtCallCallbackList()` jumped to a heap address (ASan SEGV) for
+widgets with a string callback, e.g. the iconeditor swatch.
+
+**Cause:** `TypedArgToArg()` copied the callback value through the generic
+`to_val.size > sizeof(XtArgVal)` path.  For `XtRCallback` the converter returns
+a pointer to an `XtCallbackRec*` value, so the widget received the address of
+the pointer variable instead of the callback list.
+
+**Fix:** handle `XtRCallback` explicitly and copy `*(XtCallbackList*)to_val.addr`.
+This is the callback-list pointer that Xt expects.
+
+**Files:** `commander/xt_bridge.c`

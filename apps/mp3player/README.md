@@ -1351,3 +1351,70 @@ Zusätzlich:
     - `t1.sh`, `demos/README.md`, `demos/desc/mp3player.retex`
     - `know_bugs.md`, `Improved-Widget-Set.md`
     - Gesamttests und Performance-Messung
+
+
+## 15. Modularisierung und `simpy`
+
+Die Player-Logik liegt in wiederverwendbaren Lua-Modulen. `main.lua` und
+`simpy.lua` sind nur noch dünne Entry-Points.
+
+| Modul | Aufgabe |
+|---|---|
+| `bootstrap.lua` | Root/Package-Pfade, `config.lua` + `MP3PLAYER_CONFIG` |
+| `queue.lua` | Queue laden, Index, Next/Prev, Album-Navigation |
+| `engine.lua` | DSP (`mp3engine.so`) oder mpg123-Fallback auswählen |
+| `eq.lua` | 5-Band-EQ: Centibel → DSP-dB bzw. mpg123-Subbänder |
+| `transport.lua` | Player + Queue: Play/Pause, Stop, Next/Prev, Seek, Volume |
+| `display.lua` | Album-/Titel-Zeilen und Zeitformatierung |
+| `views/main_ui.lua` | großes `WAudioChassis`-LUI |
+| `views/simpy_ui.lua` | minimales LUI für `simpy` |
+
+### `simpy`
+
+`simpy` ist der zweite, minimale Player auf derselben Codebasis:
+
+- nur Album-/Titel-Anzeige und Prev/Next-Album, Prev/Play-Pause/Stop/Next
+- keine Seek-, EQ-, VU- oder Spektrum-UI
+- keine App-Lautstärke: die Engine läuft auf 100 %, der OS-Mixer regelt die
+  Lautstärke
+- nutzt `mp3engine.so` (DSP); ohne DSP fällt es auf mpg123 zurück
+- die Labels nutzen `:themeFont "font_large"` bzw. `:themeFont "font_ui"`;
+  `Wlabel` löst Theme-Keys auf. Explizite `:fontSize`/`:fontFace` gewinnen,
+  wenn `fontSize > 0` und `themeFont` nicht explizit gesetzt ist.
+
+Tutorials:
+
+- `apps/mp3player/TUTORIAL_simpy_architecture.md` — Abhängigkeiten und
+  Code-Pfade (Startskript → commander_runner → LUI → Xt → Callback)
+- `apps/mp3player/TUTORIAL_simpy_album_buttons.md` — Prev/Next-Album-Buttons
+  ergänzen
+
+Start:
+
+```bash
+./apps/mp3player/run_simpy.sh
+# oder mit eigener Config:
+./apps/mp3player/run_simpy.sh /pfad/zur/config.lua
+```
+
+### Lua ↔ C Schnittstellen
+
+| Schnittstelle | Richtung | Verwendung |
+|---|---|---|
+| `LUA(Modul.func)` in `:callback` | C → Lua | Buttons; der Chunk läuft global, `Modul` muss global erreichbar sein |
+| `gui.set/get` | Lua → C | Labels, Icons und andere Widget-Ressourcen |
+| `xtaction(widget, action, …)` | Lua → C | Spezial-Widget-Actions und Tests; `simpy` nutzt es nicht |
+| C-Module (`mp3engine`, `mp3fft`) | C → Lua | DSP/FFT; `simpy` nutzt nur `mp3engine` |
+
+`simpy` exportiert seine Callback-Tabelle als `_G.Simpy` und verwendet
+`LUA(Simpy.on_play)` usw. Damit bleiben alle Callback-Namen im Modul-Namespace.
+
+### Tests
+
+```bash
+lua5.3 tests/test_mp3_display.lua
+lua5.3 tests/test_mp3_queue.lua
+lua5.3 tests/test_mp3_transport.lua
+lua5.3 tests/test_mp3_eq.lua
+bash tests/test_simpy.sh
+```

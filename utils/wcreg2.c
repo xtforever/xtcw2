@@ -1,22 +1,17 @@
 #include "wcreg2.h"
-#include "WcCreate.h"
+#include "wcl_compat.h"
 
 void wcreg_callback( Widget w, XtCallbackProc fn, char *s )
 {
-    XtAppContext app;
-    app = XtWidgetToApplicationContext(w);
-    WcRegisterCallback( app, s, fn, NULL );
+    lui_register_callback(XtWidgetToApplicationContext(w), s, fn, NULL);
 }
 
 void wcreg_class( Widget w, void *class, char *s )
 {
-    XtAppContext app;
-    app = XtWidgetToApplicationContext(w);
-    WcRegisterClassPtr( app, s, class );
+    lui_register_class(XtWidgetToApplicationContext(w), s, (WidgetClass)class);
 }
 
 void wcreg_action( Widget w, String name, XtActionProc proc )
 {
-  WcRegisterAction(XtWidgetToApplicationContext(w), name, proc);
-
+    lui_register_action(XtWidgetToApplicationContext(w), name, proc);
 }

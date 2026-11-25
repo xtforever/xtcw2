@@ -2,8 +2,7 @@
 #include <X11/StringDefs.h>
 #include <X11/Shell.h>
 #include <X11/Xmu/Converters.h>
-#include <WcCreate.h>
-#include <Xp.h>
+#include "wcl_compat.h"
 #include <xtcw/register_wb.h>
 #include "wcreg2.h"
 #include "mls.h"
@@ -36,8 +35,7 @@ static XrmOptionDescRec options[] = {
     { "-Luafile",    "*luafile",    XrmoptionSepArg, NULL },
     { "-Tracelevel", "*traceLevel", XrmoptionSepArg, NULL },
     { "-theme",      "*theme",      XrmoptionSepArg, NULL },
-    { "-themeFile",  "*themeFile",  XrmoptionSepArg, NULL },
-    WCL_XRM_OPTIONS
+    { "-themeFile",  "*themeFile",  XrmoptionSepArg, NULL }
 };
 
 char *fallback_resources[] = {
@@ -229,7 +227,6 @@ int main(int argc, char **argv) {
     lifecycle_init(app, TopLevel);
 
     XtcwRegister(app);
-    XpRegisterAll(app);
 
     theme_init(TopLevel);
 
@@ -249,10 +246,6 @@ int main(int argc, char **argv) {
     luaopen_luaxt(L_GLOBAL);
     lua_setglobal(L_GLOBAL, "luaxt");
 
-    static XtActionsRec actions[] = {
-        {"LUA", LUA_action},
-    };
-    XtAppAddActions(app, actions, XtNumber(actions));
     wcreg_action(TopLevel, "LUA", LUA_action);
 
     RCB(TopLevel, quit_cb);
@@ -261,8 +254,7 @@ int main(int argc, char **argv) {
     iconeditor_plugin_init(TopLevel);
     snake_plugin_init(TopLevel);
     
-    WcInitialize(TopLevel);
-    WcRootWidget(TopLevel);
+    lui_wcl_init(TopLevel);
 
     XtGetApplicationResources(TopLevel, (XtPointer)&COMMANDER,
                               COMMANDER_CONFIG_RES,
@@ -309,7 +301,9 @@ int main(int argc, char **argv) {
             exit(1);
         }
     } else {
-        WcWidgetCreation(TopLevel);
+        fprintf(stderr, "commander_runner: -Luafile is required (LUI-only build)\n");
+        lifecycle_teardown();
+        return 1;
     }
 
     /* Apply the root container's requested size to the shell BEFORE realize.

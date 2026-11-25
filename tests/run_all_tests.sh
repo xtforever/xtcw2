@@ -232,6 +232,8 @@ echo "26d. test_wlistview (multi-column list view)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wlistview"
 echo "26e. test_wfilechooser (file chooser over WListView)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wfilechooser"
+echo "26f. test_wsplitter (two-pane splitter layout and drag)"
+xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wsplitter"
 
 echo "27. test_mls_trace (trace level + post-mortem source lookup)"
 "$ROOT/tests/test_mls_trace"
@@ -268,11 +270,21 @@ if command -v lua5.3 >/dev/null 2>&1; then
     XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_id3.lua"
     XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_m3u.lua"
     XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_library.lua"
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_volume.lua"
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_display.lua"
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_queue.lua"
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_transport.lua"
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_eq.lua"
     XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_playlist_library.lua"
     XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_mp3_analysis.lua"
     bash "$ROOT/tests/test_mp3engine.sh"
     bash "$ROOT/tests/test_mp3engine_module.sh"
     bash "$ROOT/tests/test_library_ui.sh"
+    bash "$ROOT/tests/test_simpy.sh"
+    echo "26g. test_wlabel_theme_font (themeFont precedence)"
+    ASAN_OPTIONS="detect_leaks=0" xvfb-run --auto-servernum --server-num=99 \
+        "$ROOT/run_lui.sh" "$ROOT/tests/test_wlabel_theme_font.lua" \
+        -themeFile "$ROOT/apps/mp3player/theme.hdf" -theme default
 else
     echo "mp3player pure-Lua tests SKIPPED (no lua5.3)"
 fi

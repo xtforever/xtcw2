@@ -6,6 +6,8 @@
 @var int level = -600
 @ peak level in 0.1 dB
 @var int peak = -600
+@ peak hold duration in milliseconds (0 disables the hold)
+@var int peakHoldMs = 1500
 @ label (LEFT / RIGHT)
 @var String label = <String> ""
 @ number of segments
@@ -33,6 +35,8 @@
 @var XftColor col[2]
 @var int pref_w
 @var int pref_h
+@var int hold_peak
+@var XtIntervalId hold_timer
 
 @CLASSVARS
 @var compress_exposure = XtExposeCompressMultiple
@@ -59,6 +63,8 @@
     $draw = NULL;
     $pref_w = 420;
     $pref_h = 84;
+    $hold_peak = $peak;
+    $hold_timer = 0;
 
     XtVaSetValues($, XtNbackground, $panelColor, XtNborderWidth, 0, NULL);
 
@@ -103,6 +109,32 @@
     String copy = XtNewString($label ? $label : "");
     XtFree($old$label_mem);
     $label = $label_mem = copy;
+
+    if ($peak != $old$peak) {
+        if ($peak >= $hold_peak) {
+            $hold_peak = $peak;
+            if ($hold_timer) {
+                XtRemoveTimeOut($hold_timer);
+                $hold_timer = 0;
+            }
+            if ($peakHoldMs > 0) {
+                $hold_timer = XtAppAddTimeOut(XtWidgetToApplicationContext($),
+                                              (unsigned long)$peakHoldMs,
+                                              hold_timeout, $);
+            }
+        }
+        do_redraw = True;
+    }
+    if ($peakHoldMs != $old$peakHoldMs) {
+        if ($peakHoldMs <= 0) {
+            if ($hold_timer) {
+                XtRemoveTimeOut($hold_timer);
+                $hold_timer = 0;
+            }
+            $hold_peak = $peak;
+        }
+        do_redraw = True;
+    }
     if ($level != $old$level || $peak != $old$peak ||
         $segments != $old$segments || $minDb != $old$minDb ||
         $maxDb != $old$maxDb || $transparent != $old$transparent ||
@@ -116,9 +148,21 @@
     return False;
 }
 
+@proc void hold_timeout(XtPointer client, XtIntervalId *id)
+{
+    Widget self = (Widget)client;
+    $hold_timer = 0;
+    $hold_peak = $peak;
+    if (XtIsRealized($)) redraw($);
+}
+
 @proc destroy
 {
     XTFUNC();
+    if ($hold_timer) {
+        XtRemoveTimeOut($hold_timer);
+        $hold_timer = 0;
+    }
     destroy_pixmap($);
     if ($label_mem) XtFree($label_mem);
     if ($gc_copy) XtReleaseGC($, $gc_copy);
@@ -254,7 +298,7 @@
     }
 
     /* peak marker */
-    int p = (int)(((double)($peak / 10.0 - $minDb) /
+    int p = (int)(((double)($hold_peak / 10.0 - $minDb) /
                    (double)($maxDb - $minDb)) * bw + 0.5);
     if (p >= 0 && p < bw) {
         cairo_set_source_rgba(cr, 1.0, 0.95, 0.75, 0.9);
