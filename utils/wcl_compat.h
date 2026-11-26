@@ -20,6 +20,7 @@ extern "C" {
 
 void lui_wcl_init(Widget root);
 Widget lui_wcl_root(void);
+void lui_wcl_shutdown(void);
 
 void lui_register_class(XtAppContext app, const char *name, WidgetClass klass);
 WidgetClass lui_find_class(XtAppContext app, const char *name);

@@ -1,6 +1,9 @@
 /* Minimal LUI/Wcl compatibility layer.  See wcl_compat.h. */
 #include "wcl_compat.h"
 
+#include "m_tool.h"
+#include "mls.h"
+
 #include <X11/Shell.h>
 #include <X11/Intrinsic.h>
 #include <X11/StringDefs.h>
@@ -12,38 +15,82 @@
 
 /* ------------------------------------------------------------------ */
 /* Registries                                                          */
+/*                                                                    */
+/* Every name is interned through conststr and stored as an int handle. */
+/* The registries are MLS arrays sorted by that handle, so lookup is   */
+/* m_bsearch() and registration is m_binsert().                        */
 /* ------------------------------------------------------------------ */
 
 typedef struct {
-    char *name;
+    int name;                   /* conststr handle */
     WidgetClass klass;
 } ClassEntry;
 
 typedef struct {
-    char *name;
+    int name;                   /* conststr handle */
     XtCallbackProc cb;
     XtPointer closure;
 } CallbackEntry;
 
 typedef struct {
-    char *name;
+    int name;                   /* conststr handle */
     Widget widget;
 } WidgetEntry;
 
-static ClassEntry *classes;
-static int nclasses, classes_cap;
-
-static CallbackEntry *callbacks;
-static int ncallbacks, callbacks_cap;
-
-static WidgetEntry *widgets;
-static int nwidgets, widgets_cap;
+static int classes;             /* MLS array of ClassEntry */
+static int callbacks;           /* MLS array of CallbackEntry */
+static int widgets;             /* MLS array of WidgetEntry */
+static int callback_lists;      /* MLS array of callback-list handles */
 
 static Widget root_widget;
 
 Boolean lui_cvt_string_to_callback(Display *dpy, XrmValue *args,
                                    Cardinal *num_args, XrmValue *from,
                                    XrmValue *to, XtPointer *data);
+
+/* All entry structs start with their conststr handle, so one comparator is
+ * enough.  m_binsert() and m_bsearch() must use the same ordering. */
+static int cmp_name(const void *a, const void *b)
+{
+    int ka = *(const int *)a;
+    int kb = *(const int *)b;
+    return (ka > kb) - (ka < kb);
+}
+
+/* ci != 0: canonicalise to lower case (class and callback names used to be
+ * looked up with strcasecmp).  insert != 0: intern the string, otherwise only
+ * search the existing conststr table. */
+static int name_handle(const char *s, int ci, int insert)
+{
+    int m, h;
+
+    if (!s || !*s) return 0;
+    m = s_printf(0, 0, "%s", s);
+    if (!m) return 0;
+    if (ci) s_lower(m);
+    h = insert ? conststr_lookup_c(CHARP(m)) : conststr_find_c(CHARP(m));
+    m_free(m);
+    return h;
+}
+
+/* Insert a new entry or update the existing one in place. */
+static void reg_upsert(int *list, const void *entry, size_t width)
+{
+    int p;
+
+    if (*list == 0) *list = m_create(16, (int)width);
+    p = m_binsert(*list, entry, cmp_name, 0);
+    if (p < 0) {
+        p = (-p) - 1;
+        memcpy(mls(*list, p), entry, width);
+    }
+}
+
+static int reg_find(int list, const void *key)
+{
+    if (list == 0) return -1;
+    return m_bsearch(key, list, cmp_name);
+}
 
 static char *dup_string(const char *s)
 {
@@ -60,6 +107,14 @@ static const char *skip_ws(const char *p)
 {
     while (p && *p && isspace((unsigned char)*p)) p++;
     return p;
+}
+
+static void track_callback_list(int list)
+{
+    if (!list) return;
+    if (!callback_lists)
+        callback_lists = m_create(4, sizeof(int));
+    m_put(callback_lists, &list);
 }
 
 static void register_intrinsic_classes(XtAppContext app)
@@ -80,6 +135,9 @@ void lui_wcl_init(Widget root)
 {
     XtAppContext app;
     if (!root) return;
+    /* conststr owns the interned names; lazy init also covers callers that
+     * never called conststr_init() explicitly. */
+    conststr_init();
     root_widget = root;
     app = XtWidgetToApplicationContext(root);
     register_intrinsic_classes(app);
@@ -94,117 +152,110 @@ Widget lui_wcl_root(void)
     return root_widget;
 }
 
-void lui_register_class(XtAppContext app, const char *name, WidgetClass klass)
+void lui_wcl_shutdown(void)
 {
     int i;
+
+    if (callback_lists) {
+        for (i = 0; i < m_len(callback_lists); i++) {
+            int list = INT(callback_lists, i);
+            m_free(list);
+        }
+        m_free(callback_lists);
+        callback_lists = 0;
+    }
+    if (classes) {
+        m_free(classes);
+        classes = 0;
+    }
+    if (callbacks) {
+        m_free(callbacks);
+        callbacks = 0;
+    }
+    if (widgets) {
+        m_free(widgets);
+        widgets = 0;
+    }
+    root_widget = NULL;
+}
+
+void lui_register_class(XtAppContext app, const char *name, WidgetClass klass)
+{
+    ClassEntry e;
     (void)app;
     if (!name || !*name || !klass) return;
-    for (i = 0; i < nclasses; i++) {
-        if (strcasecmp(classes[i].name, name) == 0) {
-            classes[i].klass = klass;
-            return;
-        }
-    }
-    if (nclasses == classes_cap) {
-        int cap = classes_cap ? classes_cap * 2 : 32;
-        ClassEntry *p = (ClassEntry *)realloc(classes, (size_t)cap * sizeof(*p));
-        if (!p) return;
-        classes = p;
-        classes_cap = cap;
-    }
-    classes[nclasses].name = dup_string(name);
-    classes[nclasses].klass = klass;
-    nclasses++;
+    e.name = name_handle(name, 1, 1);
+    if (!e.name) return;
+    e.klass = klass;
+    reg_upsert(&classes, &e, sizeof(e));
 }
 
 WidgetClass lui_find_class(XtAppContext app, const char *name)
 {
-    int i;
+    ClassEntry key;
+    int p;
     (void)app;
-    if (!name) return NULL;
-    for (i = 0; i < nclasses; i++) {
-        if (strcasecmp(classes[i].name, name) == 0)
-            return classes[i].klass;
-    }
-    return NULL;
+    if (!name || !*name) return NULL;
+    key.name = name_handle(name, 1, 0);
+    if (!key.name) return NULL;
+    key.klass = NULL;
+    p = reg_find(classes, &key);
+    return p < 0 ? NULL : ((ClassEntry *)mls(classes, p))->klass;
 }
 
 void lui_register_callback(XtAppContext app, const char *name,
                            XtCallbackProc cb, XtPointer closure)
 {
-    int i;
+    CallbackEntry e;
     (void)app;
     if (!name || !*name || !cb) return;
-    for (i = 0; i < ncallbacks; i++) {
-        if (strcasecmp(callbacks[i].name, name) == 0) {
-            callbacks[i].cb = cb;
-            callbacks[i].closure = closure;
-            return;
-        }
-    }
-    if (ncallbacks == callbacks_cap) {
-        int cap = callbacks_cap ? callbacks_cap * 2 : 32;
-        CallbackEntry *p = (CallbackEntry *)realloc(callbacks,
-                                                    (size_t)cap * sizeof(*p));
-        if (!p) return;
-        callbacks = p;
-        callbacks_cap = cap;
-    }
-    callbacks[ncallbacks].name = dup_string(name);
-    callbacks[ncallbacks].cb = cb;
-    callbacks[ncallbacks].closure = closure;
-    ncallbacks++;
+    e.name = name_handle(name, 1, 1);
+    if (!e.name) return;
+    e.cb = cb;
+    e.closure = closure;
+    reg_upsert(&callbacks, &e, sizeof(e));
 }
 
-static CallbackEntry *find_callback(const char *name)
+static int find_callback_index(const char *name)
 {
-    int i;
-    if (!name) return NULL;
-    for (i = 0; i < ncallbacks; i++) {
-        if (strcasecmp(callbacks[i].name, name) == 0)
-            return &callbacks[i];
-    }
-    return NULL;
+    CallbackEntry key;
+    if (!name || !*name) return -1;
+    key.name = name_handle(name, 1, 0);
+    if (!key.name) return -1;
+    key.cb = NULL;
+    key.closure = NULL;
+    return reg_find(callbacks, &key);
 }
 
 void lui_register_action(XtAppContext app, const char *name, XtActionProc proc)
 {
     XtActionsRec rec;
+    int h;
     if (!app || !name || !*name || !proc) return;
-    rec.string = dup_string(name);
+    h = conststr_lookup_c(name);
+    if (!h) return;
+    rec.string = CHARP(h);
     rec.proc = proc;
     XtAppAddActions(app, &rec, 1);
 }
 
 void lui_register_widget(const char *name, Widget w)
 {
-    int i;
+    WidgetEntry e;
     if (!name || !*name || !w) return;
-    for (i = 0; i < nwidgets; i++) {
-        if (strcmp(widgets[i].name, name) == 0) {
-            widgets[i].widget = w;
-            return;
-        }
-    }
-    if (nwidgets == widgets_cap) {
-        int cap = widgets_cap ? widgets_cap * 2 : 32;
-        WidgetEntry *p = (WidgetEntry *)realloc(widgets,
-                                                (size_t)cap * sizeof(*p));
-        if (!p) return;
-        widgets = p;
-        widgets_cap = cap;
-    }
-    widgets[nwidgets].name = dup_string(name);
-    widgets[nwidgets].widget = w;
-    nwidgets++;
+    e.name = name_handle(name, 0, 1);
+    if (!e.name) return;
+    e.widget = w;
+    reg_upsert(&widgets, &e, sizeof(e));
 }
 
 Widget lui_widget_by_name(const char *name)
 {
     char buf[256];
-    int i;
     const char *p;
     size_t n;
+    WidgetEntry key;
+    int pos;
 
     if (!name) return root_widget;
     p = skip_ws(name);
@@ -218,49 +269,34 @@ Widget lui_widget_by_name(const char *name)
     if (root_widget && strcmp(buf, XtName(root_widget)) == 0)
         return root_widget;
 
-    for (i = 0; i < nwidgets; i++) {
-        if (strcmp(widgets[i].name, buf) == 0)
-            return widgets[i].widget;
-    }
-    return NULL;
+    key.name = name_handle(buf, 0, 0);
+    if (!key.name) return NULL;
+    key.widget = NULL;
+    pos = reg_find(widgets, &key);
+    return pos < 0 ? NULL : ((WidgetEntry *)mls(widgets, pos))->widget;
 }
 
 /* ------------------------------------------------------------------ */
 /* Callback string -> XtCallbackRec list                               */
 /* ------------------------------------------------------------------ */
 
-static void add_callback_rec(XtCallbackRec **list, int *count, int *cap,
-                             XtCallbackProc cb, XtPointer closure)
-{
-    if (*count + 1 >= *cap) {
-        int ncap = *cap ? *cap * 2 : 4;
-        XtCallbackRec *p = (XtCallbackRec *)realloc(*list,
-                                                    (size_t)ncap * sizeof(*p));
-        if (!p) return;
-        *list = p;
-        *cap = ncap;
-    }
-    (*list)[*count].callback = cb;
-    (*list)[*count].closure = closure;
-    (*count)++;
-}
-
 static XtCallbackRec *build_callback_list(const char *text)
 {
     char *buf, *p;
-    XtCallbackRec *list = NULL;
-    int count = 0, cap = 0;
+    int list;
+    int count = 0;
 
     if (!text || !*text) return NULL;
     buf = dup_string(text);
     if (!buf) return NULL;
+    list = m_create(4, sizeof(XtCallbackRec));
 
     p = buf;
     while (1) {
         char *name_start, *name_end, *arg_start = NULL, *arg_end = NULL;
         char namebuf[256];
         size_t name_len;
-        CallbackEntry *entry;
+        int entry_idx;
         XtPointer closure = NULL;
 
         p = (char *)skip_ws(p);
@@ -304,21 +340,28 @@ static XtCallbackRec *build_callback_list(const char *text)
                 arg_start++;
         }
 
-        entry = find_callback(namebuf);
+        entry_idx = find_callback_index(namebuf);
 
-        if (entry) {
+        if (entry_idx >= 0) {
+            CallbackEntry *entry =
+                (CallbackEntry *)mls(callbacks, entry_idx);
             if (arg_start && arg_end > arg_start) {
-                size_t n = (size_t)(arg_end - arg_start);
-                char *arg = (char *)malloc(n + 1);
-                if (arg) {
-                    memcpy(arg, arg_start, n);
-                    arg[n] = 0;
-                    closure = arg;
-                }
+                char saved = *arg_end;
+                int h;
+                *arg_end = 0;
+                h = conststr_lookup_c(arg_start);
+                *arg_end = saved;
+                closure = h ? (XtPointer)CHARP(h) : NULL;
             } else {
                 closure = entry->closure;
             }
-            add_callback_rec(&list, &count, &cap, entry->cb, closure);
+            {
+                XtCallbackRec rec;
+                rec.callback = entry->cb;
+                rec.closure = closure;
+                m_put(list, &rec);
+                count++;
+            }
         } else {
             fprintf(stderr, "wcl_compat: unknown callback '%s'\n", namebuf);
         }
@@ -330,11 +373,15 @@ static XtCallbackRec *build_callback_list(const char *text)
 
     free(buf);
     if (count == 0) {
-        free(list);
+        m_free(list);
         return NULL;
     }
-    add_callback_rec(&list, &count, &cap, NULL, NULL);
-    return list;
+    {
+        XtCallbackRec terminator = { NULL, NULL };
+        m_put(list, &terminator);
+    }
+    track_callback_list(list);
+    return (XtCallbackRec *)m_buf(list);
 }
 
 static XtCallbackRec *last_callback_list;

@@ -177,14 +177,17 @@ function M.build(node, parent_widget)
     local shell_name = _G.__shell_name__ or 'luarunner'
     local parent = parent_widget or shell_name
 
-    -- Special handling for the first widget under the root shell:
-    -- - topLevelShellWidgetClass should become a managed container (Gridbox)
-    -- - This container becomes the managed child of the appShell
-    if first_widget_under_root and type(parent) == 'string' and parent == shell_name then
+    -- Special handling for shell classes:
+    -- - under the main shell: the first widget becomes a managed Gridbox
+    -- - under an app shell (parent_widget): a window/root node becomes a
+    --   Gridbox child of that shell
+    local under_root = first_widget_under_root and type(parent) == 'string' and parent == shell_name
+    if under_root then
         first_widget_under_root = false
-        if class == 'topLevelShellWidgetClass' or class == 'applicationShellWidgetClass' then
-            -- Convert shell class to a container class for the first managed widget
-            print('Converting shell class to container for first managed widget')
+    end
+    if class == 'topLevelShellWidgetClass' or class == 'applicationShellWidgetClass' then
+        if under_root or parent_widget ~= nil then
+            print('Converting shell class to container for app root')
             class = 'Gridbox'
         end
     end

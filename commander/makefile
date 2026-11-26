@@ -18,7 +18,7 @@ PKGDATADIR  ?= $(prefix)/etc/xtcw
 debug_enable ?= 1
 
 CC = gcc
-CFLAGS += -Wall -D_GNU_SOURCE -fms-extensions
+CFLAGS += -Wall -D_GNU_SOURCE -fPIC -fms-extensions
 CFLAGS += -I$(incdir) -I$(incdir)/xtcw -I/usr/include/freetype2 -I/usr/local/include/freetype2 -I. -I../utils -Ixtcw
 
 ifeq ($(debug_enable),1)
@@ -27,7 +27,7 @@ else
 CFLAGS += -O3
 endif
 
-LOADLIBES=$(libdir)/libxtcw.a $(libdir)/libutils.a $(libdir)/libretex.a $(libdir)/libutf32.a $(libdir)/libutf8.a -lm
+LOADLIBES=-L$(libdir) -Wl,-rpath,$(libdir) -lxtcw -lretex -lnanosvg -lutils -lutf32 -lutf8 -lm
 
 # Prefer a system-wide lua5.3 development package. If pkg-config cannot find
 # one, fall back to the local prefix created by extracting liblua5.3-dev into
@@ -43,7 +43,7 @@ CFLAGS += $(LUA_CFLAGS) $(MYSQL_CFLAGS) -I../LuaRunner
 
 T=commander_runner
 D=mls.o ctx.o m_tool.o
-ALL: ${T}
+ALL: ${T} db_mysql.so
 
 ${T}: ${D}
 
@@ -52,11 +52,14 @@ ${T}: ${D}
 	swig -lua -o $@ $<
 
 # Depend on the toolkit archives so a rebuilt widget library forces a relink.
-COMMANDER_LIBS=$(libdir)/libxtcw.a $(libdir)/libutils.a $(libdir)/libretex.a $(libdir)/libutf32.a $(libdir)/libutf8.a
+COMMANDER_LIBS=$(libdir)/libxtcw.so $(libdir)/libutils.so $(libdir)/libretex.so $(libdir)/libnanosvg.so $(libdir)/libutf32.so $(libdir)/libutf8.so
 
-commander_runner: commander_runner.o task_manager.o lua_task_bindings.o lua_bridge.o xt_bridge.o lifecycle.o file_ops.o script_process.o db_mysql.o ../LuaRunner/luaxt.o ../LuaRunner/luaxt_wrap.o $(COMMANDER_LIBS)
-	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LOADLIBES) $(LUA_LIBS) $(MYSQL_LIBS) $(XORGLIB) -lpthread
+db_mysql.so: db_mysql_impl.o
+	$(CC) -shared -Wl,-soname,db_mysql.so -Wl,-rpath,$(libdir) -o $@ $^ $(LUA_LIBS) $(MYSQL_LIBS)
+
+commander_runner: commander_runner.o task_manager.o lua_task_bindings.o lua_bridge.o xt_bridge.o proc_bridge.o lifecycle.o file_ops.o script_process.o db_mysql.o ../LuaRunner/luaxt.o ../LuaRunner/luaxt_wrap.o $(COMMANDER_LIBS)
+	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LOADLIBES) $(LUA_LIBS) $(XORGLIB) -lpthread
 
 clean:
-	-${RM} *.o ${T}
+	-${RM} *.o ${T} db_mysql.so
 	rm -f ../LuaRunner/luaxt.o ../LuaRunner/luaxt_wrap.o ../LuaRunner/luaxt_wrap.c

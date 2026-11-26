@@ -35,7 +35,7 @@ local lui_source = [[(window :title "Three Column Demo" :width 600 :height 600
     (label :label "System Process Monitor" 
            :gridx 0 :gridy 0 :weightx 100 :weighty 0 :fontSize 28 
            :topGap 20 :bottomGap 20 :leftGap 20 :rightGap 20 
-           :autoHeight true :alignment 1)
+           :autoHeight true :alignment "center")
     
     (list-view :id "processes" :model $list_handle 
                :gridx 0 :gridy 1 :weightx 100 :weighty 100 :fill 3
@@ -44,7 +44,7 @@ local lui_source = [[(window :title "Three Column Demo" :width 600 :height 600
 
     (grid :gridx 0 :gridy 2 :weighty 0 :fill 1
        (button :label "Quit" :gridx 0 :gridy 0 :callback "quit_cb")
-       (label :label " Status: Monitoring active" :gridx 1 :gridy 0 :weightx 100 :align 1))))]]
+       (label :label " Status: Monitoring active" :gridx 1 :gridy 0 :weightx 100 :align "center"))))]]
 
 lui_source = lui_source:gsub("$list_handle", tostring(process_store.handle))
 

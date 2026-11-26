@@ -7,12 +7,7 @@
 #include "mls.h"
 #include "m_tool.h"
 
-/* Workaround for redefinition error in conststr.h vs m_tool.h */
-#define s_cstr s_cstr_hidden
-#define s_mstr s_mstr_hidden
 #include "conststr.h"
-#undef s_cstr
-#undef s_mstr
 
 #include <stdio.h>
 #include <string.h>

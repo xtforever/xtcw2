@@ -31,13 +31,18 @@ int main(int argc, char **argv) {
         XtNlabel, "Left-aligned wrapping text. This label demonstrates how Wlabel wraps long "
                   "lines to fit the container width. Resize the window to see reflow in action.",
         XtNfontSize, 10,
-        XtNalignment, 0,
+        XtVaTypedArg, XtNalignment, XtRString, "left", 5,
         XtNautoHeight, True,
         XtNleftGap, 10, XtNrightGap, 10, XtNtopGap, 4, XtNbottomGap, 4,
         XtNweightx, 1, XtNweighty, 1,
         "gridy", 1, "fill", "Both",
         NULL);
     XtVaSetValues(w_left, XtVaTypedArg, XtNbg_norm, XtRString, "#ecf0f1", 8, NULL);
+
+    /* String -> Alignment converter: "left" must map to XfwfLeft (1). */
+    int alignment = -1;
+    XtVaGetValues(w_left, XtNalignment, &alignment, NULL);
+    assert(alignment == 1);
 
     Widget quit = XtVaCreateManagedWidget("quit", wbuttonWidgetClass, grid,
         XtNlabel, "Quit",

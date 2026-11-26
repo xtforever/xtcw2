@@ -5,7 +5,12 @@
 @proc void redraw_label($)
 {
     if (!XtIsRealized($)) return;
-    
+    if ($redraw_timer) {
+        XtRemoveTimeOut($redraw_timer);
+        $redraw_timer = 0;
+    }
+    $resize_pending = False;
+
     if ($state != $last_state) { $dirty = 1; $last_state = $state; }
     /* The geometry manager may resize the window without calling the class
      * resize method.  Detect the stale pixmap here so text is re-laid out at
@@ -109,8 +114,8 @@
 @var int cornerRoundPercent = 0
 @var int leftOffsetPercent = 5
 @var int update = 0
-@ 0=left, 1=center, 2=right, 3=justify
-@var int alignment = 0
+@ 0=center, 1=left, 2=right, 16=justify (Xfwf alignment bits)
+@var <Alignment> int alignment = XfwfLeft
 @var int selection_start = -1
 @var int selection_end = -1
 @var Boolean reverse_mode = FALSE
@@ -133,6 +138,13 @@
 @var double layout_x_offset_pt
 @var double layout_y_offset_pt
 @var int last_state
+@ debug-only expose sequence tracking (MLS_DEBUG builds)
+@var Bool dbg_last_was_expose
+@var int dbg_expose_count
+@var int dbg_set_values_count
+@ resize redraw coalescing
+@var XtIntervalId redraw_timer
+@var Bool resize_pending
 
 
 @METHODS
@@ -169,11 +181,15 @@
   $pixmap = 0;
   $dirty = 1;
   $last_state = -1;
+  $dbg_last_was_expose = False;
+  $dbg_expose_count = 0;
+  $dbg_set_values_count = 0;
+  $redraw_timer = 0;
+  $resize_pending = False;
   $prefered_width = 100; 
   $prefered_height = 20;
   $cache_w = 0;
   $cache_h = 0;
-
   // Initial measurement
   calculate_size($, 0, &$prefered_width, &$prefered_height);
   if ($width == 0) $width = $prefered_width;
@@ -189,6 +205,10 @@
 {
     wtooltip_unregister($);
     theme_unregister($);
+    if ($redraw_timer) {
+        XtRemoveTimeOut($redraw_timer);
+        $redraw_timer = 0;
+    }
     if ($para_ptr) {
         retex_paragraph_free($para_ptr);
         $para_ptr = NULL;
@@ -204,6 +224,13 @@
 @proc set_values
 {
     int do_expose = 0;
+#ifdef MLS_DEBUG
+    $dbg_set_values_count++;
+    $dbg_last_was_expose = False;
+    if (getenv("XTCW_DEBUG_EXPOSE"))
+        fprintf(stderr, "DBG Wlabel set_values '%s' #%d\n",
+                XtName($), $dbg_set_values_count);
+#endif
     int redraw_flag = 0;
     int size_changed = 0;
 
@@ -283,8 +310,15 @@
 
     if (redraw_flag) {
         $dirty = 1;
-        do_expose = 1;
-        if (XtIsRealized($)) update_cache($);
+        if (XtIsRealized($)) {
+            /* Render the off-screen pixmap and blit it in one step.  Returning
+             * do_expose here lets Xt call XClearArea() before the expose,
+             * which clears the widget window and is visible as clear-then-draw. */
+            redraw_label($);
+            do_expose = 0;
+        } else {
+            do_expose = 1;
+        }
     }
 
     if (size_changed && ($autoHeight || $autoWidth)) {
@@ -339,26 +373,27 @@
 
 @proc resize
 {
-    if ($para_ptr) {
-        retex_paragraph_free($para_ptr);
-        $para_ptr = NULL;
-    }
-    if ($backend_ptr) {
-        Backend *be = (Backend*)$backend_ptr;
-        be->destroy(be);
-        $backend_ptr = NULL;
-        $pixmap = 0;
-    }
+    /* Do not free/re-layout here: a fast resize sends many ConfigureNotify
+     * events.  update_cache() detects the cache-size mismatch and rebuilds
+     * once, after the coalesced timer fires. */
     $dirty = 1;
     if (XtIsRealized($)) {
         reshape_widget($);
-        redraw_label($);
+        $resize_pending = True;
+        schedule_redraw($);
     }
 }
 
 @proc expose
 {
-    redraw_label($);
+    dbg_expose_check($);
+    if ($resize_pending) {
+        /* During interactive resize the server sends many Configure/Expose
+         * pairs.  Coalesce them into one render of the final size. */
+        schedule_redraw($);
+    } else {
+        redraw_label($);
+    }
 }
 
 @ override the Wheel theme hook: our pixmap cache must be rebuilt
@@ -434,6 +469,39 @@
 
 @UTILITIES
 
+@ Coalesce resize-driven redraws; 50 ms is ~20 fps, enough for live resize and
+@ avoids re-laying out SVG labels for every ConfigureNotify.
+@proc void schedule_redraw($)
+{
+    if (!XtIsRealized($) || $redraw_timer) return;
+    $redraw_timer = XtAppAddTimeOut(XtWidgetToApplicationContext($), 100,
+                                    redraw_timeout, (XtPointer)$);
+}
+
+@proc void redraw_timeout(XtPointer client, XtIntervalId *id)
+{
+    Widget self = (Widget)client;
+    $redraw_timer = 0;
+    redraw_label($);
+}
+
+@ Debug-only: warn when an expose arrives while the previous event was also an
+@ expose.  A set_values() call clears the flag, so this catches a second
+@ expose caused by the same update.
+@proc void dbg_expose_check($)
+{
+#ifdef MLS_DEBUG
+    if (!getenv("XTCW_DEBUG_EXPOSE")) return;
+    $dbg_expose_count++;
+    if ($dbg_last_was_expose) {
+        fprintf(stderr,
+                "WARNING: Wlabel '%s' got consecutive expose #%d (set_values=%d)\n",
+                XtName($), $dbg_expose_count, $dbg_set_values_count);
+    }
+    $dbg_last_was_expose = True;
+#endif
+}
+
 @proc void update_cache($)
 {
     /* The geometry manager can resize the X window without a class resize
@@ -491,7 +559,7 @@
      * the paragraph fills the full inner width, and retex positions the
      * text within it. */
     $para_ptr = retex_layout_ex(be, $label, retex_layout_pt, $fontFace,
-                                $fontSize, $alignment, $fontFeatures);
+                                $fontSize, wlabel_retex_align($alignment), $fontFeatures);
     if (!$para_ptr) {
         be->flush(be);
         return;
@@ -621,6 +689,17 @@
     be->destroy(be);
 }
 
+@ Map the Xfwf alignment bit set to the re-tex paragraph alignment.
+@ Wlabel uses the same public values as |Alignment|: center=0, left=1,
+@ right=2 and justify=16.
+@proc int wlabel_retex_align(int alignment)
+{
+    if (alignment & XfwfJustify) return RETEX_ALIGN_JUSTIFY;
+    if (alignment & XfwfRight) return RETEX_ALIGN_RIGHT;
+    if (alignment & XfwfLeft) return RETEX_ALIGN_LEFT;
+    return RETEX_ALIGN_CENTER;
+}
+
 @IMPORTS
 @incl <X11/Xatom.h>
 @incl <X11/Xft/Xft.h>
@@ -639,5 +718,6 @@
 @incl "apputil.h"
 @incl "xutil.h"
 @incl "converters.h"
+@incl <xtcw/Common.h>
 @incl "mls.h"
 @incl "conststr.h"

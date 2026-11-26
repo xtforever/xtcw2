@@ -51,8 +51,12 @@
 
     if (redraw_flag) {
         $dirty = 1;
+        if (XtIsRealized($)) {
+            redraw_label($);
+            return 0;
+        }
     }
-    return True; /* re-expose */
+    return redraw_flag;
 }
 
 @IMPORTS

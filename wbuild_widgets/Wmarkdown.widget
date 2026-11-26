@@ -36,6 +36,10 @@
 @var String text = <String> ""
 @ called with the link target when a link is activated (mouse, Enter)
 @var <Callback> XtCallbackList linkActivated = NULL
+@ called when mouse button 8 (browser back) is pressed
+@var <Callback> XtCallbackList backRequested = NULL
+@ called when mouse button 9 (browser forward) is pressed
+@var <Callback> XtCallbackList forwardRequested = NULL
 @ target of the last activated link; Lua callbacks read this (the generic
 @ LUA callback bridge does not forward Xt call_data)
 @var String lastLink = <String> ""
@@ -175,6 +179,8 @@
     $lastLink_mem = XtNewString("");
     $lastLink = $lastLink_mem;
     $link_gc = XtGetGC($, 0, 0);
+    XtAddEventHandler($, ButtonPressMask, False,
+                      (XtEventHandler) mouse_button, (XtPointer)$);
 
     if ($fontSize < 1) $fontSize = 13;
     if ($useThemeFont)
@@ -200,6 +206,8 @@
 @proc destroy
 {
     theme_unregister($);
+    XtRemoveEventHandler($, ButtonPressMask, False,
+                         (XtEventHandler) mouse_button, (XtPointer)$);
     if ($expose_timer) {
         XtRemoveTimeOut($expose_timer);
         $expose_timer = 0;
@@ -324,11 +332,14 @@
         $dirty = 1;
         /* update_cache() only fills the pixmap; text/resource changes also
          * have to copy it to the window, otherwise the old frame stays
-         * visible until the next expose. */
-        if (XtIsRealized($))
+         * visible until the next expose.  Returning do_expose would make Xt
+         * clear the window first (XClearArea), causing a visible flash. */
+        if (XtIsRealized($)) {
             redraw_markdown($);
-        else if (!XtIsRealized($) && $doc && $width > 0)
+            do_expose = 0;
+        } else if ($doc && $width > 0) {
             layout_only($, (int)$width);
+        }
     }
 
     if (size_changed && $autoHeight) {
@@ -623,6 +634,23 @@
 }
 
 @UTILITIES
+
+@ Handle mouse buttons 8/9 (browser back/forward).  libXt 1.2.1 only
+@ knows Button1..Button5 in translation tables; libXt 1.3.1 adds arbitrary
+@ button numbers, but this keeps working with both.
+@proc mouse_button(Widget w, $, XEvent *ev, Boolean *cont)
+{
+    if (ev->type != ButtonPress) return;
+    if (ev->xbutton.button == 8) {
+        if ($backRequested)
+            XtCallCallbackList($, $backRequested, NULL);
+        if (cont) *cont = False;
+    } else if (ev->xbutton.button == 9) {
+        if ($forwardRequested)
+            XtCallCallbackList($, $forwardRequested, NULL);
+        if (cont) *cont = False;
+    }
+}
 
 @proc void free_links($)
 {

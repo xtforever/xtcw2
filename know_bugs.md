@@ -4252,3 +4252,741 @@ the pointer variable instead of the callback list.
 This is the callback-list pointer that Xt expects.
 
 **Files:** `commander/xt_bridge.c`
+
+## conststr: doppelte Symbole und inkonsistenter Comparator
+
+**Symptom:** Welche `conststr_*`-Implementierung tatsächlich verwendet wird,
+hing von der Reihenfolge der Objekte in `libutils.a` ab (`m_tool.o` liegt vor
+`conststr.o`). Beide Objekte definierten `conststr_init`, `conststr_lookup_c`,
+`cs_printf` usw.
+
+**Cause:** `utils/m_tool.c` enthielt eine zweite Kopie der conststr-Implementierung.
+Deren `conststr_lookup` sortierte `CONSTSTR_DATA` mit `cmp_mstr_fast`
+(Länge zuerst), während `conststr_lookup_c` `mscmpc` (lexikografisch) benutzte.
+Gemischte Nutzung von `s_mstr()` und `s_cstr()` hätte die Sortierinvariante
+zerstört; ein Lookup per `m_bsearch` wäre danach falsch gewesen.
+
+**Fix:** `utils/conststr.c` ist jetzt die einzige Implementierung; der Block in
+`utils/m_tool.c` wurde entfernt. Zusätzlich gibt es `conststr_find_c()` als
+nicht-einfügenden Lookup und alle Einstiegspunkte initialisieren sich lazy.
+`nm -A utils/libutils.a | grep ' T conststr_lookup_c'` muss genau eine
+Definition zeigen.
+
+**Files:** `utils/conststr.c`, `utils/conststr.h`, `utils/m_tool.c`, `utils/m_tool.h`
+
+## wcl_compat: Namens-Registries über conststr-Handles und m_bsearch
+
+**Symptom (vorher):** Class-, Callback- und Widget-Namen wurden als eigene
+`char*`-Kopien in `realloc`-wachsenden Arrays gehalten und linear mit
+`strcasecmp`/`strcmp` durchsucht. Callback-Argumente wurden pro Konvertierung
+`malloc`t und nie freigegeben.
+
+**Fix:** Die drei Registries sind jetzt sortierte MLS-Arrays aus
+`{conststr-Handle, Wert}`. Registrierung nutzt `conststr_lookup_c` +
+`m_binsert`, Lookup `conststr_find_c` + `m_bsearch`. Class-/Callback-Namen
+werden vorher kleingeschrieben (bisheriges `strcasecmp`), Widget-Namen bleiben
+exakt. Callback-Argumente und Action-Strings zeigen auf stabile
+conststr-Speicher. Die `XtCallbackRec`-Listen werden als MLS-Arrays aufgebaut
+(kein manuelles `realloc` mehr); `lui_wcl_shutdown()` gibt sie vor
+`conststr_free()` frei.
+
+**Files:** `utils/wcl_compat.c`, `utils/wcl_compat.h`, `commander/lifecycle.c`,
+`tests/test_wcl_compat.c`
+
+## conststr.h vs m_tool.h: doppelte inline-Definitionen
+
+**Symptom:** `error: redefinition of 's_cstr'` / `'s_mstr'`, sobald eine
+Übersetzungseinheit sowohl `conststr.h` als auch `m_tool.h` einband. In
+`re-tex/src/{retex,builder,math_layout}.c` gab es dafür den Workaround,
+`conststr.h` mit umbenannten `s_cstr`/`s_mstr` einzubinden.
+
+**Fix:** `utils/conststr.h` ist die einzige Quelle der Inline-Helfer.
+`utils/m_tool.h` inkludiert jetzt `conststr.h` und deklariert die
+conststr-Funktionen nicht mehr doppelt. Die `s_cstr_hidden`-Workarounds in
+`re-tex` wurden entfernt.
+
+**Files:** `utils/conststr.h`, `utils/m_tool.h`,
+`re-tex/src/retex.c`, `re-tex/src/builder.c`, `re-tex/src/math_layout.c`
+
+## cvtStringToAlignment veränderte die Eingabezeichenkette
+
+**Symptom:** `XtVaTypedArg`/LUI mit `alignment "center"` führte zu SIGSEGV im
+Converter, weil das String-Literal schreibgeschützt ist.
+
+**Cause:** `cvtStringToAlignment()` nullte das Trennzeichen direkt im
+`from->addr`-Puffer (`*t = '\0'`). Bei String-Literalen und Lua-Strings ist
+dieser Speicher nicht beschreibbar.
+
+**Fix:** Der Converter kopiert jedes Token in einen lokalen `char word[16]`
+und parst nur diese Kopie; die Quelle bleibt unverändert. `justify` wird als
+`XfwfJustify` (16) erkannt.
+
+**Files:** `wbuild_widgets/Common.widget`
+
+## XtVaCreateManagedWidget konvertiert keine Strings
+
+**Symptom:** `"alignment", "left"` in einem C-`XtVaCreateManagedWidget`-Aufruf
+schrieb die String-Adresse in das `int`-Feld; das Label wurde falsch ausgerichtet
+oder `XtVaGetValues` lieferte Müll.
+
+**Cause:** Die normalen `XtVa...`-Varargs erwarten bereits den Zieltyp. Nur
+`XtVaTypedArg` löst den String→Zieltyp-Converter aus. LUI macht das korrekt über
+`xtcreate_lua()`/`XtConvertAndStore`, direkte C-Aufrufe nicht.
+
+**Fix:** Interne C-Widgets setzen `XfwfLeft` (bzw. den passenden int-Wert).
+Tests, die den String-Converter prüfen wollen, verwenden
+`XtVaTypedArg, XtNalignment, XtRString, "...", strlen(...)+1`.
+
+**Files:** `wbuild_widgets/WStatusBar.widget`, `wbuild_widgets/WDialog.widget`,
+`wbuild_widgets/WfileChooser.widget`, `tests/test_wlabel_demo_resize.c`,
+`tests/test_wlabel_interactive.c`
+
+## build/source/*.h verschattet build/include/xtcw/*.h
+
+**Symptom:** Nach dem Einbinden von `"Common.h"` aus einem generierten
+`build/source/*.c` fehlten neue Symbole (`XfwfJustify`,
+`alignment_converters_init`), obwohl `build/include/xtcw/Common.h` aktuell war.
+
+**Cause:** `#include "..."` sucht zuerst im Verzeichnis der einbindenden Datei.
+In `build/source/` liegen Kopien der generierten Header, die erst im
+`libxtcw`-Schritt aktualisiert werden; sie können älter sein.
+
+**Fix:** Für generierte xtcw-Header den namespaced Include
+`@incl <xtcw/Common.h>` verwenden. Er geht über `-Ibuild/include` und trifft
+immer die frisch generierte Datei.
+
+**Files:** `wbuild_widgets/Wlabel.widget`
+
+## ar rcs entfernt keine alten Archive-Member
+
+**Symptom:** Nach dem Zusammenführen der Converter-Quellen und dem Entfernen
+von `converters-xft.o`, `icon.o`, `strarray.o`, `StrToPmap.o`, `Pen.o` und
+`str2color.o` aus `utils/makefile` scheiterte der Link mit
+`multiple definition of converters_xft_init`. Die Symbole kamen weiterhin aus
+`libutils.a`.
+
+**Cause:** `ar rcs libutils.a $(OBJS)` aktualisiert nur die aufgeführten
+Objekte; bereits vorhandene Member, die nicht mehr in `$(OBJS)` stehen,
+bleiben im Archiv.
+
+**Fix:** Nach dem Entfernen von Quellen aus `OBJS` das alte Archiv löschen
+(`rm -f utils/libutils.a build/lib/libutils.a`) oder `make -C utils clean`
+ausführen, bevor neu gebaut wird.
+
+**Files:** `utils/makefile`, `utils/converters.c`
+
+## CommonP.h definiert max/min/abs als Makros
+
+**Symptom:** `#include <xtcw/CommonP.h>` vor `<stdlib.h>` bricht mit
+`expected identifier before 'int'` bei der `abs`-Deklaration ab.
+
+**Cause:** Das generierte `CommonP.h` definiert `max`, `min` und `abs` als
+funktionsähnliche Makros ohne Rücksicht auf spätere Systemheader.
+
+**Fix:** `CommonP.h` erst nach den System-Includes einbinden und die drei
+Makros danach wieder `#undef`en. In `utils/converters.c` wird `CommonRec`
+nur für die Offset-Berechnung der Icon-/Color-Converter benötigt.
+
+**Files:** `utils/converters.c`
+
+## libutils ↔ libxtcw: zirkuläre Shared-Library-Abhängigkeit
+
+**Symptom:** Beim Linken von Tests/Apps gegen `libutils.so` meldete der
+Linker `undefined reference to 'wheelWidgetClass'` und
+`undefined reference to 'wheel_exec_command'`.
+
+**Cause:** `utils/focus-group.c` greift auf `Wheel`-Symbole aus `libxtcw` zu,
+wurde aber in `libutils` kompiliert. `libxtcw` hängt gleichzeitig von
+`libutils` ab. Statisch liess sich das mit `--start-group` auflösen; bei
+Shared Libraries entsteht daraus eine nicht auflösbare Zykel-Abhängigkeit.
+
+**Fix:** `focus-group.c` wird jetzt nach `build/source/` kopiert und in
+`libxtcw` kompiliert; `focus-group.o` wurde aus `utils/makefile` entfernt.
+Damit enthält `libutils.so` keine Referenzen mehr auf Widget-Klassen.
+
+**Files:** `makefile`, `utils/makefile`
+
+## MySQL-Client wurde in jedem LUI-Prozess geladen
+
+**Symptom:** `commander_runner` mappte auch für eine reine Clock-App
+`libmysqlclient`, `libssl`, `libcrypto` und `libstdc++`; das kostete ca. 2 MB
+PSS pro Prozess.
+
+**Cause:** `db_mysql.o` war fest in `commander_runner` gelinkt und
+`-lmysqlclient` stand in der Linkzeile, obwohl die App nie `db_query()` nutzt.
+
+**Fix:** Die echte Implementierung liegt jetzt in `commander/db_mysql.so`.
+`commander_runner` registriert nur einen Lazy-Wrapper; das Plugin wird erst
+beim ersten `db_query()` per `dlopen()` geladen. `db_mysql_impl.c` enthält die
+MySQL-Implementierung, `db_mysql.c` nur den Loader.
+
+**Files:** `commander/db_mysql.c`, `commander/db_mysql_impl.c`,
+`commander/makefile`
+
+## Voller Fontconfig-Cache dominierte kleine LUI-Apps
+
+**Symptom:** Die Clock-App hatte ~11,8 MB PSS; der größte Einzelmapping war
+ein 2,9-MB-Fontconfig-Cache, dazu weitere Cache-Dateien und private
+Fontseiten.
+
+**Cause:** Fontconfig scannt und mappt beim ersten Font-Match die Caches aller
+Systemfont-Verzeichnisse, auch wenn die App nur eine Familie braucht.
+
+**Fix:** `apps/clock/fonts.conf` beschränkt Fontconfig auf DejaVu Sans und
+einen XDG-Cache. `run.sh`/`measure_memory.sh` setzen `FONTCONFIG_FILE`, sofern
+der Nutzer nichts anderes vorgibt (`CLOCK_SYSTEM_FONTS=1` schaltet auf die
+Systemkonfiguration zurück). Ergebnis: ~5,4 MB PSS für eine Instanz, ~3,0 MB
+pro Instanz bei zehn Instanzen.
+
+**Files:** `apps/clock/fonts.conf`, `apps/clock/run.sh`,
+`apps/clock/measure_memory.sh`
+
+## XawInitializeWidgetSet global in converters_init
+
+**Symptom:** `libXaw` hatte auch in Apps ohne Xaw-Widgets residente Seiten
+(~0,2–0,4 MB PSS), weil `converters_init()` global `XawInitializeWidgetSet()`
+aufrief.
+
+**Cause:** Die Initialisierung war historisch global, obwohl nur einzelne
+Widgets (z. B. `WPaned`) Xaw-Klassen verwenden.
+
+**Fix:** Der globale Aufruf wurde entfernt. `WPaned` initialisiert Xaw selbst;
+die Xaw-nutzenden Editoren/Bravo-Widgets funktionieren ohne den globalen Call
+(Tests `test_wpaned_geometry`, `test_wbravo`, `test_rich_wbravo`,
+`test_wedit_geometry`, `test_wcomboedit`). `libutils` linkt dadurch nicht mehr
+gegen `libXaw`.
+
+**Files:** `utils/converters.c`, `utils/opts.c`, `utils/makefile`
+
+## Widget-Registry behielt zerstörte Widgets nach App-Reopen
+
+**Symptom:** Beim Schließen und erneuten Öffnen einer Desktop-App konnten
+namensbasierte Widget-Lookups (`luaarg_to_widget("clock_time")`) noch auf das
+zerstörte Widget der vorherigen Instanz zeigen.
+
+**Cause:** `register_widget()` in `xt_bridge.c` hängte jeden neuen Eintrag an.
+Bei wiederverwendeten Widget-Namen lieferte `find_widget_in_registry()` deshalb
+den ersten (alten) Treffer.
+
+**Fix:** `register_widget()` aktualisiert jetzt einen vorhandenen Namenseintrag
+statt einen zweiten anzulegen. Die App-Shells selbst verwenden zusätzlich
+eindeutige Namen (`app_<id>_<n>`), sodass auch Shell-Namen kollisionsfrei
+bleiben.
+
+**Files:** `commander/xt_bridge.c`
+
+## Externe Demo-Prozesse blieben beim Task-Manager-Close übrig
+
+**Symptom:** `xtcw_kill(pid)` beendete nur die `/bin/sh`-Hülle; der eigentliche
+`commander_runner`-Prozess lief als Waise weiter.
+
+**Cause:** `xtcw_spawn()` startete `/bin/sh -c "<command>"`, und `kill(pid)`
+traf nur die Shell. Das Kind (commander_runner) gehörte zur selben
+Prozessgruppe wie der Desktop.
+
+**Fix:** Das Kind ruft `setpgid(0, 0)` auf; der Parent setzt die Gruppe
+zusätzlich per `setpgid(pid, pid)`. `xtcw_kill()` sendet jetzt zuerst
+`kill(-pid, sig)` und fällt nur bei Bedarf auf `kill(pid, sig)` zurück.
+
+**Files:** `commander/proc_bridge.c`
+
+## Native test_gridbox war nicht mehr baubar
+
+**Symptom:** Der t1-Demo-Eintrag `native` scheiterte mit
+`Gridbox.h: No such file or directory` bzw. `unknown type name
+'GridboxConstraints'`.
+
+**Cause:** Das experimentelle Makefile verwendete relative Prefixe
+(`../build`), die von seinem Verzeichnis aus auf `experimental/build` zeigten,
+linkte gegen das nicht mehr gebaute `libplainc.a`, und der Test benutzte den
+alten Typnamen `GridboxConstraints`.
+
+**Fix:** Prefix auf `../../build` korrigiert, Link gegen die Shared Libraries
+(`-lxtcw -lretex -lnanosvg -lutils -lutf32 -lutf8`) umgestellt und den
+Constraint-Typ auf `GridboxConstraintRec *` aktualisiert. Der Desktop startet
+den Test mit cwd `experimental/test_gridbox`, damit das relative RPATH passt.
+
+**Files:** `experimental/test_gridbox/makefile`,
+`experimental/test_gridbox/test_gridbox.c`, `apps/desktop/catalog.lua`
+
+## LUI-Aliase `command` und `toggle` zeigten auf nicht registrierte Xaw-Klassen
+
+**Symptom:** Beim In-Process-Start von Demos erschienen
+`xtcreate: class 'command' not found` und `class 'Toggle' not found`; die
+Calculator-Buttons und die Login-Checkbox fehlten.
+
+**Cause:** `lui/registry.lua` mappte `command` auf die Xaw-Klasse `command` und
+`toggle` auf `Toggle`. Diese Klassen werden nicht über `XtcwRegister`/die
+LUI-Klassenregistry registriert (und der globale `XawInitializeWidgetSet`-Call
+wurde entfernt).
+
+**Fix:** `command` -> `Wbutton`, `toggle` -> `Wcheckbox`. Beides sind die
+themed xtcw-Widgets, unterstützen `label`, `callback` und Gridbox-Constraints.
+
+**Files:** `lui/registry.lua`
+
+## WDialog-Crash beim Schließen eines App-Shells
+
+**Symptom:** Beim Schließen einer App mit einem `WDialog`, dessen Eingabefeld
+ein `WComboBox` war, segfaultete der Desktop in
+`XtDestroyWidget()` aus `WDialog.widget:167`.
+
+**Cause:** `WDialog.destroy` zerstörte `$field` explizit, während Xt bereits
+den gesamten App-Shell-Baum abbaute. Bei einem `WComboBox`-Feld führte das zu
+einem verschachtelten `XtDestroyWidget()` auf dessen Popup-Shell.
+
+**Fix:** `WDialog.destroy` setzt `$field` nur noch auf NULL und überlässt das
+Zerstören der Xt-Kindeszerstörung. Die Feld-Widgets dereferenzieren
+`items_mls` in ihrem eigenen Destroy nicht.
+
+**Files:** `wbuild_widgets/WDialog.widget`
+
+## Health-Pipe wurde an unmonitorierte Kinder vererbt
+
+**Symptom:** Ein ohne Health gestarteter externer Prozess konnte
+`XTCW_HEALTH_FD` aus der Desktop-Umgebung erben und Heartbeats in die falsche
+Pipe schreiben.
+
+**Cause:** `xtcw_spawn_lua()` setzte `XTCW_HEALTH_FD` nur bei
+`want_health=1`, entfernte die Variable bei `want_health=0` aber nicht.
+Zusätzlich konnten die Read-Enden der Health-Pipes in andere gespawnte Kinder
+lecken.
+
+**Fix:** Im Kind wird `XTCW_HEALTH_FD` bei `want_health=0` per `unsetenv()`
+entfernt. Das Read-Ende bekommt `FD_CLOEXEC`, damit es nicht an andere
+externe Prozesse vererbt wird.
+
+**Files:** `commander/proc_bridge.c`
+
+## GridboxQueryGeometry lieferte 0 vor der Realisierung
+
+**Symptom:** `XtQueryGeometry()` auf einem noch nicht realisierten Gridbox
+lieferte `0x0`. Dadurch konnte `xtcw_shell_fit()` die Clock nicht an ihren
+Inhalt anpassen; die Labels wurden abgeschnitten.
+
+**Cause:** `GridboxQueryGeometry()` rief nur `computeWidHgtInfo()`, aber nicht
+`getPreferredSizes()`. Vor der Realisierung hatte `change_managed` die
+Preferred-Sizes der Kinder noch nicht abgefragt; `computeWidHgtInfo()` rechnete
+mit 0 und cachte das Ergebnis in `max_wids`.
+
+**Fix:** `GridboxQueryGeometry()` prüft mit `GridboxNeedsPreferred()`, ob
+`max_wids` fehlt oder ein managed Kind noch `queried == False` hat, und ruft
+dann `getPreferredSizes()` + `computeWidHgtInfo()` auf.
+
+**Files:** `wbuild_widgets/gridbox_core.c`
+
+## App-Shells waren nicht resizable / Clock zu klein
+
+**Symptom:** Das Clock-Fenster startete mit 460x200, obwohl die Labels
+640x173 und 640x46 benötigten; Uhrzeit und Datum wurden abgeschnitten. Zudem
+ließ sich das Fenster nicht vergrößern.
+
+**Cause:** `xtcw_shell_create_lua()` setzte `XtNallowShellResize` nicht
+(Default False). Die Clock-App und ihr LUI-Root waren mit 460x200 zu klein
+dimensioniert.
+
+**Fix:** App-Shells setzen `XtNallowShellResize=True`. Die Clock verwendet
+648x235 (Inhalt: 640x173 + 640x46 + Gridbox-Margin).
+
+**Files:** `commander/xt_bridge.c`, `apps/clock/app.lua`
+
+## Numerische Strings wurden als Int an String-Ressourcen übergeben
+
+**Symptom:** Das Calculator-Display blieb bei `0`. Ein Klick auf `7` führte zu
+`No type converter registered for 'Int' to 'String' conversion` und
+`Type conversion failed`; das `label`-Resource wurde nicht aktualisiert.
+
+**Cause:** `app_arg_typed()` prüfte `lua_isnumber()`. In Lua gilt auch der
+String `"7"` als Zahl; er wurde deshalb als `XtRInt` an das String-Resource
+`label` übergeben. Xt besitzt keinen Int→String-Converter.
+
+**Fix:** Nur echte Lua-Zahlen (`lua_type(...) == LUA_TNUMBER`) werden als
+`XtRInt` übergeben. Numerische Strings bleiben `XtRString` und werden bei
+Bedarf über den String→Zieltyp-Converter umgewandelt.
+
+**Files:** `commander/xt_bridge.c`
+
+## App-Shells waren für den Window Manager nicht fokussierbar
+
+**Symptom:** Ein Klick in das `WLineEdit` der Notes-App setzte keinen
+Keyboard-Fokus; Tastatureingaben gingen weiter an das Terminal.
+
+**Cause:** `topLevelShellWidgetClass` hat `XtNinput` per Default `False`.
+Dadurch setzt Xt `WM_HINTS.input=False`, und der Window Manager fokussiert
+das Fenster beim Klick nicht. `wedit_focus_self()` setzt nur
+`XtSetKeyboardFocus` innerhalb der App und kann den X-Input-Fokus des
+Fensters nicht ersetzen.
+
+**Fix:** `xtcw_shell_create_lua()` und die Desktop-Hauptshell setzen
+`XtNinput=True`. Damit steht `WM_HINTS.input=True`; der WM fokussiert die
+Fenster beim Klick, und die Widget-Translations
+(`<Btn1Down> -> lineedit_click() -> focus -> wedit_focus_self() ->
+XtSetKeyboardFocus`) übernehmen den Keyboard-Fokus. Ein externer
+MapNotify-Fokus ist nicht nötig.
+
+**Files:** `commander/xt_bridge.c`, `commander/commander_runner.c`
+
+## Demo-`stop` rief das globale `on_close` des Desktops auf
+
+**Symptom:** Beim Schließen des Calculator-Fensters beendete sich auch der
+Desktop. Im Log wechselten sich `AppManager.close` und `on_close` rekursiv ab.
+
+**Cause:** Die Sandbox-Umgebung der Demos nutzt `__index = _G`. Die
+Demo-`stop`-Funktion prüfte `env.on_close`; bei Demos ohne eigenes
+`on_close` fand sie über den Metatable-Fallback das globale `on_close` des
+Desktops. Das rief `close_all_tasks()` + `os.exit(0)` auf.
+
+**Fix:** `demo_app.lua` verwendet `rawget(env, 'on_close')`. Nur ein vom Demo
+selbst definiertes `on_close` wird beim Stop aufgerufen; der Desktop-Handler
+wird nicht mehr über den Sandbox-Fallback erreicht.
+
+**Files:** `apps/desktop/demo_app.lua`
+
+## Splitter-Cursor blieb über den Panes hängen
+
+**Symptom:** Beim Bewegen über den Desktop-Splitter wurde der Resize-Cursor
+gesetzt, blieb aber über der rechten Pane hängen.
+
+**Cause:** Der Splitter erhält `MotionNotify` mit gesetztem `subwindow`, wenn
+der Zeiger über einem Kind liegt. Die letzten Motion-Events lagen noch
+innerhalb der `on_divider`-Toleranz und setzten den Cursor nach dem
+`LeaveNotify` erneut. Danach kamen keine Splitter-Events mehr, sodass der
+Cursor nicht zurückgesetzt wurde. Das Kind erbt den Cursor des Splitters.
+
+**Fix:** `motion()` prüft `event->xmotion.subwindow`. Liegt der Zeiger über
+einem Kind, wird der Cursor auf 0 gesetzt. Der Resize-Cursor wird nur auf dem
+eigentlichen Divider-Fenster (`subwindow == None`) aktiviert.
+
+**Files:** `wbuild_widgets/Wsplitter.widget`
+
+## Wbravo redrawete bei jedem Expose/Resize neu
+
+**Symptom:** Beim Vergrößern des File-Chooser-Fensters mit einer großen
+Textdatei kamen viele `ConfigureNotify`/`Expose`-Events. Wbravo layoutete und
+renderte den gesamten Text bei jedem Event neu, was zu hoher CPU-Auslastung
+führte.
+
+**Fix:** Wbravo hat jetzt `exposeInterval` (Default 100 ms) und koalesziert
+expose-/resize-getriebene Redraws über einen Xt-Timer. `resize()` und
+`expose()` setzen `render_pending` und planen einen Timer; weitere Events
+starten den Timer nicht neu. Der Callback wartet, bis seit dem letzten Expose
+und dem letzten Render mindestens `exposeInterval` vergangen sind, und rendert
+dann einmal. Explizite Redraws (Tippen, `set_text`, Theme-Wechsel) bleiben
+sofort.
+
+Die File-Chooser-App setzt `:exposeInterval 100` explizit.
+
+**Files:** `wbuild_widgets/Wbravo.widget`, `apps/filechooser/app.lua`
+
+## Wbravo war bei Cursor/Selektion in großen Dokumenten extrem langsam
+
+**Symptom:** Im Filechooser dauerte Cursorbewegung oder Selektion in
+`COMMANDER_RUNNER_TUTORIAL.md` mehrere Sekunden.
+
+**Cause:** Jede Cursor-/Selektionsänderung setzte `$dirty=1` und rief
+`update_cache()`. Das machte ein vollständiges `relayout()` (`rtable_to_array`
++ `retex_layout_styled_paras` über das ganze Dokument) und renderte
+anschließend alle Zeilen von `scroll_line` bis `nl-1` neu.
+
+**Fix:** Neues `layout_dirty` getrennt von `$dirty`. Nur Text-/Format-/Resize-
+Änderungen setzen `layout_dirty`; Cursor, Selektion, Scrollen und Fokus setzen
+nur `$dirty`. `update_cache()` ruft `relayout()` nur bei `layout_dirty` auf.
+Zusätzlich rendert `update_cache()` nur noch die sichtbaren Zeilen
+(`last_visible_line()` statt `nl-1`).
+
+Gemessen am 990-Zeilen-Tutorial: pro Cursor-/Selektionsschritt 2–31 ms und
+12 statt 990 gerenderte Zeilen.
+
+**Files:** `wbuild_widgets/Wbravo.widget`
+
+## Wbravo serialisierte bei jeder Cursor-/Selektionsänderung das ganze Dokument nach UTF-8
+
+**Symptom:** Das Markieren einer langen Zeile im
+`COMMANDER_RUNNER_TUTORIAL.md` dauerte etwa 2 Sekunden.
+
+**Cause:** `set_caret_from_byte()` rief `byte_to_cp()`, `apply_selection()` und
+`draw_caret_in_cache()` riefen `cp_to_byte()`. Alle drei riefen `make_utf8()`,
+das `rtable_to_utf8()` über das gesamte Dokument ausführte. Bei jedem
+Motion-Event wurden also mehrfach 27 KB serialisiert.
+
+**Fix:** Gecachter UTF-8-Handle (`utf8_handle` + `cached_utf8()`), der nur bei
+Textänderungen (`load_text`, Insert/Delete, Undo/Redo, Load-State) invalidiert
+wird. Cursor-/Selektionspfade nutzen den Cache ohne Neuserialisierung.
+
+Gemessen: Selektionsschritte 0–2 ms statt ~2 s.
+
+**Files:** `wbuild_widgets/Wbravo.widget`
+
+## Widget Reference verlor beim Zurücknavigieren die Scrollposition
+
+**Symptom:** Nach dem Öffnen einer Funktion und anschließendem „Back“ wurde die
+vorherige Widget-Seite wieder ab der ersten Zeile angezeigt, nicht an der
+Position, an der sie verlassen wurde.
+
+**Cause:** Die History speicherte nur den Anchor-Namen. `scrollLine` des
+Wmarkdown-Viewers wurde beim Seitenwechsel nicht pro History-Eintrag gesichert
+und beim Zurück-/Vorwärtsnavigieren nicht wiederhergestellt.
+
+**Fix:** History-Einträge speichern jetzt `{ anchor, scroll }`. Vor jedem
+Seitenwechsel wird `scrollLine` im aktuellen Eintrag gesichert; neue Seiten
+starten bei 0, Back/Forward stellen die gespeicherte Position wieder her.
+
+**Files:** `tools/widget_help.lua`
+
+## Wmarkdown: Mausbuttons 8/9 nicht über Xt-Translations bindbar
+
+**Symptom:** `<Btn8Down>`/`<Btn9Down>` in der `@TRANSLATIONS`-Sektion führten
+zu `Unknown event type: Btn8Down`. Auch `<BtnDown>Button8` scheiterte mit
+`Unknown Detail Type: Button8`.
+
+**Cause:** Das installierte libXt 1.2.1 kennt in Translation-Tabellen nur
+`Button1`..`Button5`. libXt 1.3.0/1.3.1 (2024/2025) ergänzt beliebige
+Button-Nummern 1–255; dort funktioniert `<BtnDown>Button8`.
+
+**Fix:** Wmarkdown behandelt Button 8/9 in einem eigenen
+`ButtonPressMask`-Eventhandler (`mouse_button`) und ruft die neuen Callbacks
+`backRequested`/`forwardRequested` auf. Das funktioniert mit libXt 1.2.1 und
+1.3.x. Die Widget-Reference-App verbindet diese mit `on_back`/`on_forward`.
+
+**Files:** `wbuild_widgets/Wmarkdown.widget`, `tools/widget_help.lua`
+
+## Xt-Shell-Geometrie ließ sich nicht über `xtsetvalue` setzen
+
+**Symptom:** `xtsetvalue(shell, "x", ..., "width", ...)` änderte die
+TopLevel-Shell nicht. Die Session-Wiederherstellung öffnete Fenster daher in
+der Default-Größe.
+
+**Cause:** Der generische Property-Bridge-Pfad wendet Geometrie-Properties
+nicht zuverlässig auf Shell-Widgets an; bei bereits realisierten Shells muss
+zusätzlich das X11-Fenster bewegt/größengeändert werden.
+
+**Fix:** Neues C-Binding `xtcw_shell_set_geometry(shell, x, y, w, h)` setzt
+`XtNx/XtNy/XtNwidth/XtNheight` und ruft bei realisierten Shells zusätzlich
+`XMoveResizeWindow()` auf. `AppManager.open()` und der HDF-Session-Restore
+nutzen es.
+
+**Files:** `commander/xt_bridge.c`, `commander/xt_bridge.h`,
+`commander/lua_bridge.c`, `apps/desktop/app_manager.lua`,
+`apps/desktop/session.lua`
+
+## Remote X: Clock-Updates erzeugen hohe X11-Bandbreite
+
+**Symptom:** Desktop über `ssh -X otto` läuft flüssig (Start ~0,9 s,
+App-Öffnen 0,14–0,29 s), aber die geöffnete Clock erzeugt im Leerlauf ca.
+**725–796 KiB/s** X11-Traffic. `xclock -digital -update 1` benötigt im
+Vergleich nur ca. **13 KiB/s**.
+
+**Cause:** Wlabel rendert bei jedem Label-Update die komplette Pixmap neu
+(Clock-Zeit, Clock-Datum und zusätzlich die Desktop-Statuszeile). Über remote
+X wird dabei ein großer Text-/Pixmap-Raster per `XPutImage` übertragen.
+Expose und Fenster-Raise/Lower sind dagegen dank gecachter Pixmaps praktisch
+kostenlos. Ein Versuch, nur das alte Textband neu zu zeichnen, machte es
+schlimmer (ca. 1,4 MiB/s) und wurde zurückgenommen.
+
+**Optimiert:** Das Datum wird nur noch bei Änderung gesetzt; die
+Desktop-Statuszeile wird höchstens alle 5 Sekunden aktualisiert. Zusätzlich
+rief `Wlabel.set_values()` bisher `update_cache()` auf und gab danach
+`do_expose = 1` zurück. Dadurch lief für jedes Label-Update ein **zweiter
+Xt-Redisplay/Expose-Zyklus**: sichtbar als „erst löschen, dann neu zeichnen“
+und exakt doppelte X11-Last. Jetzt ruft `set_values()` direkt
+`redraw_label()` auf (Pixmap rendern + `XCopyArea`) und unterdrückt den
+zusätzlichen Expose.
+
+Sauber gemessen (Remote-Logs auf otto umgeleitet, damit sie nicht über SSH
+gehen):
+- Clock allein: **634,5 → 315,5 KiB/s** (ca. −50 %)
+- Clock+Desktop: **640,7 → 314,4 KiB/s**
+- `ssh -X -C`: **132 → 62,5 KiB/s**
+
+**Plausibilitätsrechnung (24-bpp-Pixmap, 4 Byte/Pixel):**
+- Clock-Time-Label: 640×173×4 = 442.880 B = **432,5 KiB** (Obergrenze bei Voll-Upload)
+- Clock-Date-Label: 640×46×4 = 117.760 B = **115,0 KiB** (nur bei Datumswechsel)
+- Desktop-Status: 1084×41×4 = 177.776 B = **173,6 KiB** (jetzt 1×/5 s)
+- Vor dem Fix: ca. **634,5 KiB/s** ≈ doppelter Einzelzyklus
+- Nach dem Fix: ca. **315,5 KiB/s**, also **unter** einem vollständigen
+  Time-Label-Upload. Das paßt zu partiellem Text-/Glyphen-Raster plus
+  Status-/X11-Overhead, nicht zu einem Full-Pixmap-Upload pro Tick.
+
+**Measured (ssh -X, ohne Kompression):**
+- `x11perf -rect100`: lokal 1,94 M/s, remote 1,41 M/s
+- `x11perf -copywinwin100`: lokal 152 k/s, remote 142 k/s
+- `x11perf -scroll500`: lokal 9,9 k/s, remote 10,7 k/s
+- `x11perf -putimage100`: lokal 40,9 k/s, remote 293/s
+- `x11perf -getimage500`: lokal 2270/s, remote 11,2/s
+- Clock idle: ~725 KiB/s
+- 20× Clock raise/lower: kein messbarer Zusatz-Traffic
+- 10× Desktop-Fenster bewegen: ~780 KiB/s (Clock dominiert)
+
+**Mitigation:** `ssh -X -C` reduziert die Clock-Last auf ca. **153 KiB/s**.
+Mögliche Code-Verbesserung: Wlabel-Partial-Redraw oder server-seitiger
+Xft-Textpfad statt kompletter Pixmap-Neurenderings.
+
+**Files:** `wbuild_widgets/Wlabel.widget`, `re-tex/src/backend_xpixmap.c`
+
+## Hauptfenster-Titel bleibt `commander_runner`
+
+**Symptom:** Das Desktop-Hauptfenster trägt im Window-Manager den Titel
+`commander_runner` statt `XTCW Desktop`, obwohl die LUI-Definition
+`:title "XTCW Desktop"` enthält.
+
+**Cause:** `lui/backend_xt.lua` wandelt den `window`-Knoten unter der
+Haupt-Shell in eine `Gridbox` um; dabei wird `:title` verworfen. Die
+Haupt-Shell selbst wird von `commander_runner` erzeugt und nie umbenannt.
+
+**Workaround/Test:** Fenster über `xdotool search --name '^commander_runner$'`
+finden. Fix offen: Titel in `commander_runner` oder beim LUI-Bootstrap setzen.
+
+**Files:** `lui/backend_xt.lua`, `commander/commander_runner.c`
+
+## Netzwerklast-Messung: SSH-X11-Proxy vs. lokaler Container
+
+**Aufbau:** Host-Xvfb `:101` mit TCP (`-listen tcp`), App im Container
+`xtcw2-cleanroom` über Docker-Bridge (`DISPLAY=192.168.179.1:101`).
+Damit entfällt SSH und der langsame Remote-Update-Zyklus.
+
+**Messung (aktueller Stand, direkter TCP-X11):**
+- Clock allein im Leerlauf: ca. **3,4 KiB/s**
+- Clock + Notes im Leerlauf: ca. **10,6 KiB/s**
+- UI-Aktivität (Close all, Clock/Notes öffnen, Fenster bewegen/raise/lower):
+  ca. **42,3 KiB/s**
+- Start bis sichtbares Desktop-Fenster: ca. **0,35 s**
+
+**Interpretation:** Die App nutzt über den direkten X11-TCP-Pfad offenbar
+XRender/server-seitige Zeichenoperationen und ist dann sehr sparsam. Die
+hohen SSH-Werte (~315 KiB/s nach dem Doppel-Expose-Fix) entstehen durch den
+SSH-X11-Proxy, der auf `XPutImage` zurückfällt. SSH-Messungen überschätzen
+daher die normale X11-Last deutlich; für Protokoll-/Caching-Tests ist der
+lokale Container die bessere Wahl.
+
+## Wlabel: Debug-Test für aufeinanderfolgende Expose-Aufrufe
+
+**Testfunktion:** `Wlabel` hat jetzt `dbg_expose_check($)`, aufgerufen am
+Anfang von `expose()`. Sie ist nur in `MLS_DEBUG`-Builds aktiv und wird mit
+`XTCW_DEBUG_EXPOSE=1` eingeschaltet. Sie warnt, wenn zwei Expose-Aufrufe
+direkt aufeinander folgen (ohne `set_values()` dazwischen).
+
+**Befund mit altem `set_values()` (`update_cache(); return 1`):**
+- Beim Start: je eine Warnung für `clock_time` und `clock_date`
+  (Map-Expose + ClearArea-Expose).
+- Danach: **keine** weiteren Warnungen; pro Sekunden-Update genau ein Expose.
+- Das sichtbare „erst löschen, dann zeichnen“ kommt daher nicht von zwei
+  Exposes pro Update, sondern von `XtSetValues()`: Bei `redisplay=TRUE` ruft
+  Xt intern `XClearArea(..., exposures=TRUE)` auf und löscht das Widget-Fenster
+  vor dem einen Expose.
+
+**Befund mit direkter Wiedergabe (`redraw_label(); return 0`):**
+- Keine aufeinanderfolgenden Exposes, kein `XClearArea`, kein Flackern.
+- Das Rendern passiert einmal in `set_values()` in die Off-screen-Pixmap,
+  danach genau ein `XCopyArea`.
+
+**Fazit:** `return 1` führt nach dem Start tatsächlich zu genau einem Expose,
+aber dieses Expose ist immer mit einem vorherigen Window-Clear verbunden.
+Für flimmerfreie Pixmap-Widgets ist `return 0` + direktes Blitten daher
+beabsichtigt; der Debug-Test bestätigt, dass dabei keine Doppel-Exposes
+entstehen. Weitere Widgets können `dbg_expose_check($)` nach demselben Muster
+in ihrer `expose()`-Methode aufrufen.
+
+## `set_values`-Direktredraw auf weitere Pixmap-Widgets angewendet
+
+Nach dem Wlabel-Fix wurden die Widgets mit eigenem Off-screen-Pixmap/Redraw
+analog umgestellt:
+
+- `Wmarkdown`: rief `redraw_markdown()` bereits in `set_values()` auf, gab
+  aber zusätzlich `do_expose = 1` zurück. Dadurch lief nach dem Render noch
+  Xt's `XClearArea` + Expose. Jetzt wird nach dem Redraw `do_expose = 0`
+  zurückgegeben.
+- `Wretex`: rendert bei Änderungen direkt per `redraw_wretex()` und gibt 0
+  zurück, wenn das Widget realisiert ist.
+- `Wtext`: ruft `redraw_label()` direkt auf und gibt 0 zurück.
+- `Wbravo`: plant nach `relayout()` ein koalesziertes `schedule_redraw()` und
+  gibt 0 zurück, statt Xt clearen/exposen zu lassen.
+
+**Tests (Release):** `test_markdown`, `test_wmarkdown`, `test_wretex`,
+`test_wbravo`, `test_rich_wbravo`, `test_wbravo_state`, `test_widget_help`,
+`test_wlabel_geometry/colors/multipara`, `apps/desktop/test_health.sh` und
+`tests/test_desktop_session.sh` laufen durch.
+
+**Offen:** Im Debug-/ASan-Build crasht `mixed_apps` beim Schließen von Wbravo
+in `destroy()` (`m_free` auf ungültigem UTF-8-Handle). Der Crash tritt auch
+mit dem alten Wbravo-`set_values()` auf und ist damit nicht durch die
+Direktredraw-Umstellung verursacht. Release-Build und alle gezielten
+Wbravo-Tests laufen sauber.
+
+## Pointer-Grab-Leak konnte Firefox-Klicks blockieren
+
+**Symptom:** Nach Widget-/Test-Nutzung ließ sich ein Firefox-Fenster nicht
+mehr per Mausklick aktivieren; es sah aus, als würden alle Pointer-Events auf
+ein anderes Fenster umgeleitet.
+
+**Suche:** Im aktiven Code gibt es **kein** `XGrabKeyboard`, `XGrabServer`
+oder `XtGrabKeyboard`. Es gibt lokale Pointer-Grabs in:
+- `WSeekBar` (`XGrabPointer`, owner_events=False)
+- `EqFader` (`XGrabPointer`, owner_events=False)
+- `Wsplitter` (`XtGrabPointer`, owner_events=False)
+- `WListView` (`XtGrabPointer`, **owner_events=True**)
+- `WmenuButton` benutzt bewusst **keinen** Grab.
+
+**Cause:** Ein Pointer-Grab ist clientweit und bleibt aktiv, bis er explizit
+freigegeben wird oder der X-Client die Verbindung schließt. Wird das Widget
+während eines Drags zerstört, fehlte in `WSeekBar`, `Wsplitter` und
+`WListView` das Ungrab im `destroy`. Bei `WListView` kam `owner_events=True`
+hinzu: Ein ButtonRelease über einem anderen Fenster desselben Clients konnte
+am Grab-Fenster vorbeigehen, sodass `release()` nie lief.
+
+**Fix:**
+- `WSeekBar.destroy`: `XUngrabPointer`, wenn `$dragging`.
+- `Wsplitter.destroy`: `XtUngrabPointer`, wenn `$dragging`.
+- `WListView.destroy`: `XtUngrabPointer`, wenn `$resizing`.
+- `WListView` grabbt jetzt mit `owner_events=False`, damit das Release
+  zuverlässig beim List-Widget ankommt.
+- `EqFader` hatte das Ungrab im Destroy bereits.
+
+**Verifikation:** Kleiner C-Test: `Wsplitter` startet einen Drag, danach
+versucht eine **zweite X-Verbindung** einen Pointer-Grab:
+- vor `XtDestroyWidget`: `AlreadyGrabbed`
+- nach `XtDestroyWidget`: `GrabSuccess`
+
+Zusätzlich meldet `grab_probe` auf `:0` und `:101` aktuell
+`pointer=GrabSuccess`, `keyboard=GrabSuccess`; es ist kein Grab mehr aktiv.
+
+**Tests:** `test_wsplitter`, `test_wlistview`, `test_mp3_widgets`,
+`test_eqfader` und `test_widget_help.sh` laufen durch. `test_wfilechooser`
+scheitert in dieser Umgebung weiterhin an einem unabhängigen
+Xft/`windowed ancestor`-Fehler.
+
+## Wlabel SVG demo: zu viele Redraws beim schnellen Resize
+
+**Symptom:** Beim schnellen Ziehen der Fenstergröße im „Wlabel SVG“-Demo
+wurden sehr viele `update_cache`/SVG-Neuberechnungen ausgelöst; das Resize
+wirkte träge und erzeugte unnötige X11-Requests.
+
+**Cause:** `Wlabel.resize()` gab bei jedem `ConfigureNotify` sofort den
+`para_ptr` und das Backend frei, rief `reshape_widget()` und danach
+`redraw_label()` auf. Zusätzlich löste jedes dabei entstehende `Expose` einen
+weiteren Redraw aus. Bei sechs SVG-Labels multiplizierte sich das.
+
+**Fix:**
+- `Wlabel.resize()` markiert nur noch `$dirty` und `$resize_pending` und plant
+  einen koaleszierten Redraw.
+- Neuer 100-ms-Timer (`schedule_redraw`/`redraw_timeout`): schnelle
+  Configure/Expose-Serien werden zu einem Render der finalen Größe
+  zusammengefasst.
+- `resize()` gibt Backend/Paragraph nicht mehr selbst frei;
+  `update_cache()` erkennt die Größenänderung über `cache_w`/`cache_h` und
+  baut den Cache einmal neu.
+- `redraw_label()` bricht einen noch laufenden Timer ab, damit Label-Änderungen
+  weiterhin sofort erscheinen.
+- `destroy()` entfernt den Timer.
+
+**Messung:** 80 schnelle `xdotool windowsize`-Aufrufe auf dem SVG-Demo:
+- vorher: ein Render pro Label und Configure/Expose-Zyklus
+- nachher: **28 `update_cache`-Aufrufe** insgesamt (inkl. Initialaufbau)
+
+Das finale Bild nach dem Resize wurde visuell geprüft; alle SVG-Icons und
+Textalignment bleiben korrekt.
+
+**Tests:** `test_wlabel_geometry`, `test_wlabel_colors`,
+`test_wlabel_multipara`, `test_widget_help.sh`,
+`apps/desktop/test_health.sh` und `tests/test_xtrace_updates.sh` laufen durch.
+
+**Files:** `wbuild_widgets/Wlabel.widget`

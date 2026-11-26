@@ -116,6 +116,7 @@
 @proc destroy
 {
     XTFUNC();
+    if ($dragging) XUngrabPointer(XtDisplay($), CurrentTime);
     destroy_pixmap($);
     if ($gc_copy) XtReleaseGC($, $gc_copy);
     Display *dpy = XtDisplay($);

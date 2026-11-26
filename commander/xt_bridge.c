@@ -4,6 +4,7 @@
 #include <X11/StringDefs.h>
 #include <X11/IntrinsicP.h>
 #include <X11/ConstrainP.h>
+#include <X11/Shell.h>
 #include "wcl_compat.h"
 #include "xtcw/KaroEd.h"
 #include "mls.h"
@@ -12,6 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The main desktop shell.  New app shells are created as siblings. */
+extern Widget TopLevel;
+
 /* Widget name registry for Lua-created widgets */
 static int widget_registry = 0;  /* List of (name, widget) pairs */
 
@@ -19,6 +23,17 @@ static int widget_registry = 0;  /* List of (name, widget) pairs */
 static void register_widget(const char *name, Widget w) {
     if (!widget_registry) {
         widget_registry = m_create(10, sizeof(char*));
+    }
+    /* Reuse an existing slot when an app is reopened and its widget names
+     * (e.g. clock_time) are created again.  Appending would leave a stale
+     * destroyed pointer as the first match for name-based lookups. */
+    for (int i = 0; i < m_len(widget_registry); i += 2) {
+        char **stored_name = (char**)mls(widget_registry, i);
+        if (stored_name && *stored_name && strcmp(*stored_name, name) == 0) {
+            Widget *stored_widget = (Widget*)mls(widget_registry, i + 1);
+            if (stored_widget) *stored_widget = w;
+            return;
+        }
     }
     char *name_dup = strdup(name);
     m_put(widget_registry, &name_dup);
@@ -87,7 +102,7 @@ static void app_arg_typed(int args, const char *key, lua_State *L, int val_idx) 
         arg->type = XtRBoolean;
         arg->value = (XtArgVal)(long)lua_toboolean(L, val_idx);
         arg->size = sizeof(Boolean);
-    } else if (lua_isnumber(L, val_idx)) {
+    } else if (lua_type(L, val_idx) == LUA_TNUMBER) {
         arg->type = XtRInt;
         arg->value = (XtArgVal)(long)lua_tointeger(L, val_idx);
         arg->size = sizeof(int);
@@ -340,6 +355,151 @@ int xtcreate_lua(lua_State *L) {
     return 1;
 fail:
     lua_pushnil(L);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Multi-window support: one top-level shell per app.                  */
+/* ------------------------------------------------------------------ */
+
+static void app_shell_close_cb(Widget w, XtPointer client, XEvent *ev,
+                               Boolean *cont)
+{
+    (void)client;
+    if (!ev || ev->type != ClientMessage) return;
+    if (ev->xclient.message_type !=
+        XInternAtom(XtDisplay(w), "WM_PROTOCOLS", False)) return;
+    if ((Atom)ev->xclient.data.l[0] !=
+        XInternAtom(XtDisplay(w), "WM_DELETE_WINDOW", False)) return;
+
+    if (cont) *cont = False;
+    if (L_GLOBAL) {
+        lua_getglobal(L_GLOBAL, "xtcw_shell_close_requested");
+        if (lua_isfunction(L_GLOBAL, -1)) {
+            lua_pushstring(L_GLOBAL, XtName(w));
+            if (lua_pcall(L_GLOBAL, 1, 0, 0) != LUA_OK) {
+                fprintf(stderr, "xtcw_shell_close_requested error: %s\n",
+                        lua_tostring(L_GLOBAL, -1));
+                lua_pop(L_GLOBAL, 1);
+            }
+            return;
+        }
+        lua_pop(L_GLOBAL, 1);
+    }
+    XtDestroyWidget(w);
+}
+
+int xtcw_shell_create_lua(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    const char *title = luaL_optstring(L, 2, name);
+    int width = (int)luaL_optinteger(L, 3, 640);
+    int height = (int)luaL_optinteger(L, 4, 480);
+    Arg args[2];
+
+    if (!TopLevel) {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    XtSetArg(args[0], XtNwidth, width);
+    XtSetArg(args[1], XtNheight, height);
+    Widget shell = XtAppCreateShell((char*)name, "XtcwApp",
+                                    topLevelShellWidgetClass,
+                                    XtDisplay(TopLevel), args, 2);
+    if (!shell) {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    XtVaSetValues(shell,
+                  XtNtitle, title,
+                  XtNallowShellResize, True,
+                  XtNinput, True,
+                  XtNmappedWhenManaged, False,
+                  NULL);
+
+    register_widget(name, shell);
+    lui_register_widget(name, shell);
+    lua_pushlightuserdata(L, shell);
+    return 1;
+}
+
+int xtcw_shell_show_lua(lua_State *L)
+{
+    Widget w = luaarg_to_widget(L, 1);
+    if (!w) return 0;
+
+    XtRealizeWidget(w);
+    Atom wm_delete = XInternAtom(XtDisplay(w), "WM_DELETE_WINDOW", False);
+    XSetWMProtocols(XtDisplay(w), XtWindow(w), &wm_delete, 1);
+    XtAddEventHandler(w, NoEventMask, True,
+                      (XtEventHandler)app_shell_close_cb, NULL);
+    XtMapWidget(w);
+    return 0;
+}
+
+int xtcw_shell_destroy_lua(lua_State *L)
+{
+    Widget w = luaarg_to_widget(L, 1);
+    if (w) XtDestroyWidget(w);
+    return 0;
+}
+
+int xtcw_shell_set_title_lua(lua_State *L)
+{
+    Widget w = luaarg_to_widget(L, 1);
+    const char *title = luaL_checkstring(L, 2);
+    if (w) XtVaSetValues(w, XtNtitle, title, NULL);
+    return 0;
+}
+
+int xtcw_shell_raise_lua(lua_State *L)
+{
+    Widget w = luaarg_to_widget(L, 1);
+    if (w && XtIsRealized(w)) {
+        XRaiseWindow(XtDisplay(w), XtWindow(w));
+        XSetInputFocus(XtDisplay(w), XtWindow(w), RevertToParent, CurrentTime);
+    }
+    return 0;
+}
+
+int xtcw_shell_fit_lua(lua_State *L)
+{
+    Widget shell = luaarg_to_widget(L, 1);
+    Widget root = luaarg_to_widget(L, 2);
+    if (shell && root) {
+        Dimension width = 0, height = 0;
+        XtVaGetValues(root, XtNwidth, &width, XtNheight, &height, NULL);
+        if (width > 0 && height > 0) {
+            XtVaSetValues(shell, XtNwidth, width, XtNheight, height, NULL);
+        }
+    }
+
+    return 0;
+}
+
+int xtcw_shell_set_geometry_lua(lua_State *L)
+{
+    Widget shell = luaarg_to_widget(L, 1);
+    if (!shell) return 0;
+
+    int x = (int)luaL_optinteger(L, 2, 0);
+    int y = (int)luaL_optinteger(L, 3, 0);
+    int width = (int)luaL_optinteger(L, 4, 0);
+    int height = (int)luaL_optinteger(L, 5, 0);
+
+    if (width > 0 && height > 0)
+        XtVaSetValues(shell, XtNwidth, width, XtNheight, height, NULL);
+    XtVaSetValues(shell, XtNx, x, XtNy, y, NULL);
+
+    if (XtIsRealized(shell)) {
+        XMoveResizeWindow(XtDisplay(shell), XtWindow(shell),
+                          x, y,
+                          width > 0 ? width : 1,
+                          height > 0 ? height : 1);
+        XFlush(XtDisplay(shell));
+    }
     return 0;
 }
 

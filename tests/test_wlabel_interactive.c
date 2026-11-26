@@ -32,14 +32,14 @@ int main(int argc, char **argv) {
     // 1. Justified Alignment (default)
     XtVaCreateManagedWidget("label1", wlabelWidgetClass, vbox,
                             XtNlabel, text,
-                            "alignment", 3, // Justify
+                            XtVaTypedArg, "alignment", XtRString, "justify", 8, // Justify
                             "leftGap", 10, "rightGap", 10, "topGap", 10, "bottomGap", 10,
                             NULL);
 
     // 2. Centered Alignment
     XtVaCreateManagedWidget("label2", wlabelWidgetClass, vbox,
                             XtNlabel, "--- Centered Alignment ---",
-                            "alignment", 1, // Center
+                            XtVaTypedArg, "alignment", XtRString, "center", 7, // Center
                             "fontSize", 16,
                             "topGap", 20,
                             NULL);

@@ -94,7 +94,7 @@
                                              "label", $message ? $message : "",
                                              "gridx", 1, "gridy", 1, "gridWidth", 2,
                                              "weightx", 1, "weighty", 1, "fill", 3,
-                                             "alignment", 0,
+                                             "alignment", XfwfLeft,
                                              NULL);
     $details_label = XtVaCreateWidget("dialog_details", wlabelWidgetClass,
                                       $content,
@@ -102,7 +102,7 @@
                                       "gridx", 1, "gridy", 2, "gridWidth", 2,
                                       "weightx", 1, "weighty", 0, "fill", 3,
                                       "fontSize", 12,
-                                      "alignment", 0,
+                                      "alignment", XfwfLeft,
                                       NULL);
     $field_box = XtVaCreateWidget("dialog_field_box", gridboxWidgetClass,
                                   $content,
@@ -162,9 +162,11 @@
 @proc destroy
 {
     theme_unregister($);
-    /* Destroy the input field before freeing its choice strings; Xt destroys
-     * children after this method runs. */
-    if ($field) { XtDestroyWidget($field); $field = NULL; }
+    /* Do not destroy $field explicitly here.  Xt destroys children after this
+     * method; a nested XtDestroyWidget() on a WComboBox field (which owns its
+     * own popup shell) can crash when the whole app shell is being torn down.
+     * The field implementations do not dereference items_mls in destroy. */
+    $field = NULL;
     if ($items_mls) {
         m_free_strings($items_mls, 0);
         $items_mls = 0;
@@ -580,6 +582,7 @@
 @incl "mls.h"
 @incl "xtcw/Gridbox.h"
 @incl "xtcw/Wlabel.h"
+@incl <xtcw/Common.h>
 @incl "xtcw/Wbutton.h"
 @incl "xtcw/Wcheckbox.h"
 @incl "xtcw/WLineEdit.h"

@@ -195,7 +195,10 @@
         set_resize_cursor($, 1);
         /* Keep receiving motion events while the button is held, even when
          * the pointer leaves the list during a column drag. */
-        XtGrabPointer($, True,
+        /* owner_events=False: the list must receive the matching
+         * ButtonRelease even if the pointer is released over another window
+         * in the same application; otherwise the grab leaks. */
+        XtGrabPointer($, False,
                       ButtonReleaseMask | ButtonMotionMask | PointerMotionMask,
                       GrabModeAsync, GrabModeAsync, None, $resize_cursor,
                       CurrentTime);
@@ -473,6 +476,7 @@
 
 @proc destroy
 {
+  if ($resizing) XtUngrabPointer($, CurrentTime);
   wtooltip_unregister($);
   theme_unregister($);
   free_icons($);

@@ -15,6 +15,9 @@
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,6 +82,20 @@ XtAppContext LUAXT_APP;
 Widget TopLevel;
 
 static void run_lua_chunk(const char *code);
+
+/* Write a heartbeat byte to the desktop's health pipe once per second.  If
+ * the Xt event loop is blocked, the timer stops firing and the desktop's task
+ * manager kills this process after its 3-second timeout. */
+static void health_heartbeat_cb(XtPointer client, XtIntervalId *id)
+{
+    (void)id;
+    int fd = (int)(intptr_t)client;
+    char c = 'H';
+    ssize_t n = write(fd, &c, 1);
+    if (n < 0 && (errno == EPIPE || errno == EBADF))
+        return;
+    XtAppAddTimeOut(LUAXT_APP, 1000, health_heartbeat_cb, client);
+}
 
 void quit_cb(Widget w, void *u, void *c)
 {
@@ -217,13 +234,30 @@ int main(int argc, char **argv) {
     m_init();
     trace_level = 1;
 
-    TopLevel = XtOpenApplication(&app, APP_NAME,
-                                  options, XtNumber(options),
-                                  &argc, argv,
-                                  fallback_resources,
-                                  sessionShellWidgetClass,
-                                  NULL, 0);
+    {
+        Arg shell_args[1];
+        XtSetArg(shell_args[0], XtNinput, True);
+        TopLevel = XtOpenApplication(&app, APP_NAME,
+                                      options, XtNumber(options),
+                                      &argc, argv,
+                                      fallback_resources,
+                                      sessionShellWidgetClass,
+                                      shell_args, 1);
+    }
     LUAXT_APP = app;
+
+    {
+        const char *health_fd = getenv("XTCW_HEALTH_FD");
+        if (health_fd && *health_fd) {
+            int fd = atoi(health_fd);
+            if (fd >= 0) {
+                signal(SIGPIPE, SIG_IGN);
+                XtAppAddTimeOut(app, 0, health_heartbeat_cb,
+                                (XtPointer)(intptr_t)fd);
+            }
+        }
+    }
+
     lifecycle_init(app, TopLevel);
 
     XtcwRegister(app);

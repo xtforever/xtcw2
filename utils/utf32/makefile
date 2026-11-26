@@ -3,22 +3,26 @@
 
 CC ?= gcc
 CFLAGS ?= -Wall
-CFLAGS += -I. -I../utf8
+CFLAGS += -fPIC -I. -I../utf8
 
 SRCS = utf32.c
 OBJS = $(SRCS:.c=.o)
 
 LIB = libutf32.a
+SOLIB = libutf32.so
 
-all: $(LIB)
+all: $(LIB) $(SOLIB)
 
 $(LIB): $(OBJS)
 	ar rcs $@ $^
 
-install: $(LIB)
+$(SOLIB): $(OBJS)
+	$(CC) -shared -Wl,-soname,$(SOLIB) -Wl,-rpath,$(libdir) -o $@ $(OBJS) -L$(libdir) -Wl,-rpath,$(libdir) -lutf8
+
+install: $(LIB) $(SOLIB)
 	mkdir -p $(incdir) $(libdir)
 	cp -p *.h $(incdir)/
-	cp -p $(LIB) $(libdir)/
+	cp -p $(LIB) $(SOLIB) $(libdir)/
 
 clean:
-	rm -f *.o *.a
+	rm -f *.o *.a *.so

@@ -4,6 +4,7 @@
 
 
 #include "mls.h"
+#include "conststr.h"
 #include <stdarg.h>
 #include <stdbool.h>
 
@@ -66,22 +67,6 @@ int s_strncmpr(int str, int suffix);
 int s_readln(int buf, FILE *fp);
 int s_regex(int res, char *regex, int buf);
 bool glob_match(char const *pat, char const *str, const char **a, const char **b) __attribute__((const));
-
-/* imported from conststr */
-void conststr_stats(void);
-void conststr_init(void);
-void conststr_free(void);
-int conststr_lookup_c(const char *s);
-int conststr_lookup(int s);
-
-/*
-  s_cstr - returns a handle to a constant string equal to the given c-style string 
-  s_mstr - returns a handle to a constant string equal to the given array 
-  cs_printf - creates a string and returns a handle to a constant string equal to the created one
-*/
-int cs_printf( const char *format, ... );
-inline static int s_cstr(const char *s) { return conststr_lookup_c(s); }
-inline static int s_mstr(int m) { return conststr_lookup(m); }
 
 
 #endif

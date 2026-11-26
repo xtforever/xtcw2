@@ -33,6 +33,13 @@ void conststr_init(void)
   }
 }
 
+/* All public entry points may be called before conststr_init(); m_init() is
+ * still required (as for every other MLS user). */
+static void ensure_init(void)
+{
+  if( ! CONSTSTR_DATA ) conststr_init();
+}
+
 static int mscmp(const void *a, const void *b)
 {
 	int k1 = *(const int *)a;
@@ -53,6 +60,7 @@ static int mscmpc( const void *a,const void *b )
 int conststr_lookup(int s)
 {
   if( s_empty(s) ) return CS_ZERO;
+  ensure_init();
   int p = m_binsert( CONSTSTR_DATA, &s, mscmp, 0 );
   if( p < 0 ) { // schon vorhanden
     return INT( CONSTSTR_DATA, (-p)-1 );
@@ -64,6 +72,7 @@ int conststr_lookup(int s)
 int conststr_lookup_c(const char *s)
 {
   if( is_empty(s) ) return CS_ZERO;
+  ensure_init();
   union { const char *s; int key; } key;
   key.s = s;
   int p = m_binsert( CONSTSTR_DATA, &key, mscmpc, 0 );
@@ -73,6 +82,18 @@ int conststr_lookup_c(const char *s)
   int k = s_printf(0,0, "%s", s );
   INT(CONSTSTR_DATA,p) = k;
   return k;
+}
+
+/* Non-inserting lookup.  Returns the handle of an already registered string
+ * or 0 if the string is not present. */
+int conststr_find_c(const char *s)
+{
+  if( is_empty(s) ) return 0;
+  ensure_init();
+  union { const char *s; int key; } key;
+  key.s = s;
+  int p = m_bsearch( &key, CONSTSTR_DATA, mscmpc );
+  return p < 0 ? 0 : INT( CONSTSTR_DATA, p );
 }
 
 
@@ -89,6 +110,7 @@ int cs_printf( char *format, ... )
 	va_start(ap,format);
 	int m = vas_printf( 0,0, format, ap );
 	va_end(ap);
+	ensure_init();
 	int p = m_binsert( CONSTSTR_DATA, &m, mscmp, 0 );
 	if( p < 0 ) { // schon vorhanden
 		m_free(m);

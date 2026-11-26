@@ -84,7 +84,7 @@ local lui_source = [[(window :title "Lui File Manager" :width 800 :height 600
                   :on-row-activated "files_cb"))
     (grid :gridx 0 :gridy 1 :fill 1 :weighty 0
        (button :label "Quit" :gridx 0 :gridy 0 :callback "quit_cb")
-       (label :id "status_label" :label " Status: Ready" :gridx 1 :gridy 0 :weightx 100 :align 1))))]]
+       (label :id "status_label" :label " Status: Ready" :gridx 1 :gridy 0 :weightx 100 :align "center"))))]]
 
 lui_source = lui_source:gsub("$sidebar_placeholder", tostring(sidebar_store.handle))
 lui_source = lui_source:gsub("$files_placeholder", tostring(files_store.handle))

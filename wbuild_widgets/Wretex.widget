@@ -151,7 +151,14 @@
 
     if (redraw_flag) {
         $dirty = 1;
-        do_expose = 1;
+        if (XtIsRealized($)) {
+            /* Render and blit the off-screen pixmap directly.  Returning
+             * do_expose would make Xt clear the window first. */
+            redraw_wretex($);
+            do_expose = 0;
+        } else {
+            do_expose = 1;
+        }
     }
 
     if (size_changed && $autoHeight) {

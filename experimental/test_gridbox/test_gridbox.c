@@ -94,7 +94,7 @@ int main(int argc, char **argv)
     /* Also read back via direct struct access */
     fprintf(stderr, "\n--- Reading via direct struct access ---\n");
     if (label1 && label1->core.constraints) {
-        GridboxConstraints gc1 = (GridboxConstraints)label1->core.constraints;
+        GridboxConstraintRec *gc1 = (GridboxConstraintRec *)label1->core.constraints;
         fprintf(stderr, "label1: gridx=%d gridy=%d gridWidth=%d gridHeight=%d weightx=%d weighty=%d fill=%d\n",
             gc1->gridbox.gridx, gc1->gridbox.gridy,
             gc1->gridbox.gridWidth, gc1->gridbox.gridHeight,
@@ -105,7 +105,7 @@ int main(int argc, char **argv)
     }
 
     if (label2 && label2->core.constraints) {
-        GridboxConstraints gc2 = (GridboxConstraints)label2->core.constraints;
+        GridboxConstraintRec *gc2 = (GridboxConstraintRec *)label2->core.constraints;
         fprintf(stderr, "label2: gridx=%d gridy=%d gridWidth=%d gridHeight=%d weightx=%d weighty=%d fill=%d\n",
             gc2->gridbox.gridx, gc2->gridbox.gridy,
             gc2->gridbox.gridWidth, gc2->gridbox.gridHeight,

@@ -36,6 +36,8 @@
 @var int fontSize = 13
 @ 0=left, 1=center, 2=right, 3=justify
 @var int alignment = 0
+@ minimum milliseconds between expose-driven redraws
+@var int exposeInterval = 100
 @var Distance topGap = <String> "3pt"
 @var Distance bottomGap = <String> "3pt"
 @var Distance leftGap = <String> "3pt"
@@ -54,6 +56,8 @@
 @var GC blit_gc
 @var XftColor xcol[4]
 @var String text_mem
+@ Cached UTF-8 view of the piece table; invalidated on text edits.
+@var int utf8_handle
 @ Owned copy of $fontFace when the font name came from a loaded state file.
 @var char *fontFace_mem
 @var char *fontFeatures_mem
@@ -61,6 +65,13 @@
 @var int anchor_cp
 @var int scroll_line
 @var Bool dirty
+@ text/layout changed; needs relayout before painting
+@var Bool layout_dirty
+@ pending expose/resize redraw
+@var Bool render_pending
+@var XtIntervalId expose_timer
+@var long long last_expose_ms
+@var long long last_render_ms
 @var int *undo_cp
 @var int *undo_anchor
 @var int undo_n
@@ -114,6 +125,11 @@
     $anchor_cp = 0;
     $scroll_line = 0;
     $dirty = 1;
+    $layout_dirty = 1;
+    $render_pending = FALSE;
+    $expose_timer = 0;
+    $last_expose_ms = 0;
+    $last_render_ms = 0;
     $last_width = 0;
     $last_height = 0;
 
@@ -139,6 +155,7 @@
 
     $text_mem = XtNewString($text ? $text : "");
     $text = $text_mem;
+    $utf8_handle = 0;
 
     alloc_colors($);
     load_text($);
@@ -149,6 +166,14 @@
 
 @proc destroy
 {
+    if ($expose_timer) {
+        XtRemoveTimeOut($expose_timer);
+        $expose_timer = 0;
+    }
+    if ($utf8_handle) {
+        m_free($utf8_handle);
+        $utf8_handle = 0;
+    }
     if ($para_ptr) { retex_paragraph_free((RetexParagraph*)$para_ptr); $para_ptr = NULL; }
     if ($backend_ptr) {
         Backend *be = (Backend*)$backend_ptr;
@@ -196,6 +221,7 @@
                 ((RetexParaFormat*)$para_fmt)[i].align = $alignment;
         }
         $dirty = 1;
+        $layout_dirty = 1;
         redraw_flag = 1;
     }
     if ($fontFeatures != $old$fontFeatures) {
@@ -205,15 +231,24 @@
         $look.features = ($fontFeatures && *$fontFeatures)
                              ? conststr_lookup_c($fontFeatures) : 0;
         $dirty = 1;
+        $layout_dirty = 1;
         redraw_flag = 1;
     }
     if ($topGap != $old$topGap || $bottomGap != $old$bottomGap ||
         $leftGap != $old$leftGap || $rightGap != $old$rightGap) {
         $dirty = 1;
+        $layout_dirty = 1;
         redraw_flag = 1;
     }
-    if (redraw_flag && XtIsRealized($))
-        relayout($);
+    if (redraw_flag) {
+        if (XtIsRealized($)) {
+            relayout($);
+            $layout_dirty = 0;
+            /* Coalesced redraw without letting Xt clear the window first. */
+            schedule_redraw($);
+            return 0;
+        }
+    }
     return redraw_flag;
 }
 
@@ -233,18 +268,24 @@
     XtCreateWindow($, (unsigned int) InputOutput, (Visual *) CopyFromParent,
                    *mask, attributes);
     $dirty = 1;
+    $layout_dirty = 1;
     redraw($);
 }
 
 @proc resize
 {
     $dirty = 1;
-    redraw($);
+    $layout_dirty = 1;
+    $last_expose_ms = now_ms($);
+    $render_pending = TRUE;
+    schedule_redraw($);
 }
 
 @proc expose
 {
-    redraw($);
+    $last_expose_ms = now_ms($);
+    $render_pending = TRUE;
+    schedule_redraw($);
 }
 
 @proc accept_focus
@@ -258,6 +299,7 @@
     request->height = reply->height;
     request->request_mode = CWWidth | CWHeight;
     $dirty = 1;
+    $layout_dirty = 1;
 }
 
 @ override the Wheel theme hook: our $xcol[]/blit GC cache the colours
@@ -307,15 +349,24 @@
 }
 
 
-@proc int make_utf8($)
+@proc void invalidate_utf8($)
 {
-    if (!$ptable) return 0;
-    return rtable_to_utf8((RTable*)$ptable);
+    if ($utf8_handle) {
+        m_free($utf8_handle);
+        $utf8_handle = 0;
+    }
+}
+
+@proc int cached_utf8($)
+{
+    if (!$utf8_handle && $ptable)
+        $utf8_handle = rtable_to_utf8((RTable*)$ptable);
+    return $utf8_handle;
 }
 
 @proc char* get_text_buffer($)
 {
-    int h = make_utf8($);
+    int h = cached_utf8($);
     int len = h ? m_len(h) : 1;
     if (len > $out_cap) {
         char *nb = (char*)realloc($out_buf, len);
@@ -325,7 +376,6 @@
     }
     if (h) {
         memcpy($out_buf, m_buf(h), len);
-        m_free(h);
     } else {
         $out_buf[0] = 0;
     }
@@ -334,21 +384,19 @@
 
 @proc int cp_to_byte($, int cp)
 {
-    int h = make_utf8($);
+    int h = cached_utf8($);
     int b;
     if (!h) return 0;
     b = utf8_cp_index_to_byte((char*)m_buf(h), cp);
-    m_free(h);
     return b;
 }
 
 @proc int byte_to_cp($, int byte)
 {
-    int h = make_utf8($);
+    int h = cached_utf8($);
     int cp;
     if (!h) return 0;
     cp = utf8_byte_to_cp_index((char*)m_buf(h), byte);
-    m_free(h);
     return cp;
 }
 
@@ -538,6 +586,7 @@
 @proc void para_commit($)
 {
     $dirty = 1;
+    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -643,6 +692,7 @@
         edit_begin($);
         rtable_apply_style((RTable*)$ptable, lo, hi - lo, setb, clrb);
         $dirty = 1;
+        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -676,6 +726,7 @@
         edit_begin($);
         rtable_set_face((RTable*)$ptable, lo, hi - lo, face);
         $dirty = 1;
+        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -694,6 +745,7 @@
         edit_begin($);
         rtable_set_features((RTable*)$ptable, lo, hi - lo, features);
         $dirty = 1;
+        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -712,6 +764,7 @@
         edit_begin($);
         rtable_set_size((RTable*)$ptable, lo, hi - lo, size);
         $dirty = 1;
+        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -727,6 +780,7 @@
     $look = lk;
     if ($ptable) {
         rtable_load_plain((RTable*)$ptable, $text ? $text : "", lk);
+        invalidate_utf8($);
     }
     $caret_cp = 0;
     $anchor_cp = 0;
@@ -736,6 +790,7 @@
     $redo_n = 0;
     para_init($);
     $dirty = 1;
+    $layout_dirty = 1;
 }
 
 @proc double scroll_offset_pt($)
@@ -767,7 +822,7 @@
 
 @proc void sync_layout($)
 {
-    if ($dirty && XtIsRealized($) && XtWindow($))
+    if (($dirty || $layout_dirty) && XtIsRealized($) && XtWindow($))
         update_cache($);
 }
 
@@ -802,11 +857,10 @@
     }
     lo = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
     hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
-    h = make_utf8($);
+    h = cached_utf8($);
     if (!h) return;
     sb = utf8_cp_index_to_byte((char*)m_buf(h), lo);
     eb = utf8_cp_index_to_byte((char*)m_buf(h), hi);
-    m_free(h);
     retex_paragraph_set_selection((RetexParagraph*)$para_ptr, sb, eb > sb ? eb - 1 : sb);
 }
 
@@ -835,6 +889,29 @@
                   xftcolor_to_argb($, COL_FG));
 }
 
+@proc int last_visible_line($, int first, int nl)
+{
+    int last;
+    RetexLine l0, l;
+    double y0, limit;
+
+    if (nl <= 0) return 0;
+    if (first < 0) first = 0;
+    if (first >= nl) first = nl - 1;
+    last = first;
+    if (!retex_paragraph_get_line((RetexParagraph*)$para_ptr, first, &l0))
+        return first;
+    y0 = l0.y;
+    limit = y0 + converters_px2pt($, (double)($height - $topGap - $bottomGap));
+    while (last + 1 < nl) {
+        if (!retex_paragraph_get_line((RetexParagraph*)$para_ptr, last + 1, &l))
+            break;
+        if (l.y > limit) break;
+        last++;
+    }
+    return last;
+}
+
 @proc void update_cache($)
 {
     int w, h, first, nl;
@@ -860,7 +937,10 @@
         $last_height = h;
     }
 
-    relayout($);
+    if ($layout_dirty) {
+        relayout($);
+        $layout_dirty = 0;
+    }
     be = (Backend*)$backend_ptr;
 
     be->draw_rect(be, 0, 0, converters_px2pt($, (double)w), converters_px2pt($, (double)h),
@@ -879,10 +959,11 @@
     first = $scroll_line;
     if (first < 0) first = 0;
     if (first >= nl) first = nl > 0 ? nl - 1 : 0;
+    int last = last_visible_line($, first, nl);
 
     if (nl > 0)
         retex_paragraph_render_range((RetexParagraph*)$para_ptr, be,
-                                     first, nl - 1,
+                                     first, last,
                                      converters_px2pt($, (double)$leftGap),
                                      converters_px2pt($, (double)$topGap),
                                      &colors, 0);
@@ -892,10 +973,53 @@
     $dirty = 0;
 }
 
+@proc long long now_ms($)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+@proc void schedule_redraw($)
+{
+    if ($expose_timer) return;
+    int delay = $exposeInterval > 0 ? $exposeInterval : 1;
+    $expose_timer = XtAppAddTimeOut(XtWidgetToApplicationContext($), delay,
+                                    redraw_timeout, (XtPointer)$);
+}
+
+@proc void redraw_timeout(XtPointer client, XtIntervalId *id)
+{
+    Widget self = (Widget)client;
+    long long now = now_ms($);
+    long long interval = $exposeInterval > 0 ? $exposeInterval : 1;
+    long long wait = 0;
+
+    $expose_timer = 0;
+    if (now - $last_expose_ms < interval)
+        wait = interval - (now - $last_expose_ms);
+    if (now - $last_render_ms < interval) {
+        long long wr = interval - (now - $last_render_ms);
+        if (wr > wait) wait = wr;
+    }
+    if (wait > 0) {
+        $expose_timer = XtAppAddTimeOut(XtWidgetToApplicationContext($), wait,
+                                        redraw_timeout, (XtPointer)$);
+        return;
+    }
+    if ($render_pending) {
+        $render_pending = FALSE;
+        $last_render_ms = now;
+        if (XtIsRealized($))
+            redraw($);
+    }
+}
+
 @proc void redraw($)
 {
     if (!XtIsRealized($)) return;
-    if ($dirty || !$backend_ptr) update_cache($);
+    $last_render_ms = now_ms($);
+    if ($dirty || $layout_dirty || !$backend_ptr) update_cache($);
     if ($pixmap) {
         int w = $width > 4000 ? 4000 : $width;
         int h = $height > 4000 ? 4000 : $height;
@@ -1027,6 +1151,7 @@
     lo = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
     hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
     rtable_delete((RTable*)$ptable, lo, hi - lo);
+    invalidate_utf8($);
     $caret_cp = lo;
     $anchor_cp = lo;
 }
@@ -1039,10 +1164,12 @@
     delete_selection_only($);
     pos = $caret_cp;
     rtable_insert_cps((RTable*)$ptable, pos, cps, n, $look);
+    invalidate_utf8($);
     $caret_cp += n;
     $anchor_cp = $caret_cp;
     para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
     $dirty = 1;
+    $layout_dirty = 1;
     ensure_visible($);
 }
 
@@ -1092,19 +1219,18 @@
     if ($caret_cp == $anchor_cp) return;
     lo = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
     hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
-    h = make_utf8($);
+    h = cached_utf8($);
     if (!h) return;
     sb = utf8_cp_index_to_byte((char*)m_buf(h), lo);
     eb = utf8_cp_index_to_byte((char*)m_buf(h), hi);
     len = eb - sb;
     if (len < 0) len = 0;
     nb = (char*)realloc($sel_buf, len + 1);
-    if (!nb) { m_free(h); return; }
+    if (!nb) return;
     $sel_buf = nb;
     if (len > 0) memcpy($sel_buf, (char*)m_buf(h) + sb, len);
     $sel_buf[len] = 0;
     $sel_len = len;
-    m_free(h);
 }
 
 @proc Boolean ConvertSelection($, Atom *selection, Atom *target,
@@ -1325,10 +1451,9 @@
     ok &= st_wr_f32(f, $look.size) == 0;
 
     /* current text (redundant with the atoms, kept for readability/tools) */
-    h = make_utf8($);
+    h = cached_utf8($);
     text = h ? (const char*)m_buf(h) : "";
     ok &= st_wr_str(f, text) == 0;
-    if (h) m_free(h);
 
     /* per-paragraph formats */
     ok &= st_wr_u32(f, (uint32_t)$para_n) == 0;
@@ -1499,13 +1624,13 @@
     }
 
     /* text resource mirrors the restored document */
+    invalidate_utf8($);
     {
-        int h = make_utf8($);
+        int h = cached_utf8($);
         const char *s = h ? (const char*)m_buf(h) : "";
         XtFree($text_mem);
         $text_mem = XtNewString(s);
         $text = $text_mem;
-        if (h) m_free(h);
     }
 
     /* replace widget-level history and paragraph formats */
@@ -1568,6 +1693,7 @@
     free(look_features);
     free(saved_text);
     $dirty = 1;
+    $layout_dirty = 1;
     if (XtIsRealized($)) redraw($);
     return 1;
 
@@ -1855,11 +1981,13 @@ fail:
         edit_begin($);
         pos = $caret_cp - 1;
         rtable_delete((RTable*)$ptable, pos, 1);
+        invalidate_utf8($);
         $caret_cp--;
         $anchor_cp = $caret_cp;
         para_resync($, pos, -1);
     }
     $dirty = 1;
+    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -1876,9 +2004,11 @@ fail:
         edit_begin($);
         pos = $caret_cp;
         rtable_delete((RTable*)$ptable, pos, 1);
+        invalidate_utf8($);
         para_resync($, pos, -1);
     }
     $dirty = 1;
+    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -1991,6 +2121,7 @@ fail:
 @proc undo
 {
     if (rtable_undo((RTable*)$ptable)) {
+        invalidate_utf8($);
         push_redo($, $caret_cp, $anchor_cp);
         if ($undo_n > 0) {
             $undo_n--;
@@ -2005,6 +2136,7 @@ fail:
         }
         sync_look($);
         $dirty = 1;
+        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
     }
@@ -2013,6 +2145,7 @@ fail:
 @proc redo
 {
     if (rtable_redo((RTable*)$ptable)) {
+        invalidate_utf8($);
         push_undo($, $caret_cp, $anchor_cp);
         if ($redo_n > 0) {
             $redo_n--;
@@ -2050,6 +2183,7 @@ fail:
     delete_selection_only($);
     para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
     $dirty = 1;
+    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -2072,6 +2206,7 @@ fail:
 @incl <string.h>
 @incl <stdio.h>
 @incl <stdint.h>
+@incl <time.h>
 @incl "converters.h"
 @incl "xutil.h"
 @incl "mls.h"

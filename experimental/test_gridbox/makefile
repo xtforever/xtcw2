@@ -1,14 +1,14 @@
 TARGET=test_gridbox
 
-prefix      ?= ../build
+prefix      ?= ../../build
 incdir      ?= $(prefix)/include
 libdir      ?= $(prefix)/lib
-plainc      ?= ../plainc_widgets
+plainc      ?= ../../plainc_widgets
 
 CC = gcc
 CFLAGS += -g -O0 -I$(incdir) -I$(incdir)/xtcw -I$(plainc) -I../utils -I/usr/include/freetype2
 XORGLIB = -lXaw -lX11 -lXt -lXpm -lXext -lXmu -lXft -lfontconfig -lXrender -lm -lcairo
-LOADLIBES = $(libdir)/libplainc.a $(libdir)/libutils.a $(XORGLIB)
+LOADLIBES = -L$(libdir) -Wl,-rpath,$(libdir) -Wl,--start-group -lxtcw -lretex -lnanosvg -lutils -lutf32 -lutf8 -Wl,--end-group $(XORGLIB)
 
 ALL: $(TARGET)
 

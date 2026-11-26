@@ -280,6 +280,10 @@ XtVaSetValues(shell, XtNallowShellResize, True, NULL);
 }
 ```
 
+**If `set_values` renders the backing pixmap itself, do not also return `True`.**
+Render once, then set `do_expose = 0` and return `0`; otherwise Xt calls
+`XClearArea()` and generates an extra expose/clear cycle. See §12.1.
+
 ## 10. Gridbox Child Constraints
 
 Children of Gridbox/VBox/HBox must specify layout hints:
@@ -347,6 +351,102 @@ void redraw_widget(Widget self) {
     }
 }
 ```
+
+## 12.1 Background Policy: Background Pixmap vs. Background None
+
+This is the central rule for flicker-free widgets. It is not about the theme
+colour: it is about **who paints the window background**.
+
+`XtSetValues()` forces a redisplay by calling, for a realized widget:
+
+```c
+XClearArea(display, window, 0, 0, 0, 0, /* exposures = */ True);
+```
+
+The server behaviour then depends on the window background:
+
+| Window background | What the server does on `XClearArea` | What the client does | Result |
+|---|---|---|---|
+| `background_pixel` / `background_pixmap` | fills the cleared area with that background | receives `Expose`, then draws the content again | **double work**: background fill + client paint; visible flash, especially over remote X |
+| `background_pixmap` = previous frame | copies the old frame back | receives `Expose`, then draws the new frame | no blank flash, but still an extra server copy and a client repaint |
+| `background_pixmap = None` | does not change the pixels; still sends `Expose` | receives `Expose`, draws the content once | **single client paint**; the `XClearArea` request/round-trip still exists |
+
+Consequences:
+
+- A widget that returns `1` from `set_values()` always gets the `XClearArea`
+  request, even with `background_pixmap = None`. The clear request is not free,
+  but the server does not fill anything.
+- A widget with a normal background pixel/pixmap and a full-window paint in
+  `expose()` pays for the background fill **and** the client paint.
+- A widget that paints its complete surface into a backing pixmap should
+  render from `set_values()` and return `0` when realized. `expose()` then only
+  re-blits the cache. This is the `Wlabel` pattern.
+
+### Two widget classes
+
+Choose exactly one of these models; do not mix them.
+
+#### A. Background-owning composite: `WAudioChassis`
+
+Use for a container with a static/textured background and child windows:
+
+- Render the background into a pixmap.
+- Install it as `XtNbackgroundPixmap` and with
+  `XSetWindowBackgroundPixmap()`.
+- Children that should show the texture use
+  `backgroundPixmap = ParentRelative`.
+- `expose()` may simply `XCopyArea()` the background pixmap.
+- Returning `1` from `set_values()` is acceptable here: the server fill is the
+  intended background, and the expose restores the cached image.
+
+`WAudioChassis` is the reference: it owns the metal/PNG background and installs
+it so `ParentRelative` children (for example `WXftLabel`) show the chassis
+texture.
+
+#### B. Self-rendering leaf: `Wlabel` (also `Wretex`, `Wmarkdown`, `Wbravo`)
+
+Use for a widget that owns every pixel of its surface:
+
+- Render the complete background **and** content into an off-screen pixmap.
+- Blit that pixmap with `XCopyArea()`.
+- In `set_values()`, render directly and return `0` when the widget is realized;
+  only return `1` before realize (there is no window to update yet).
+- In `expose()`, just re-blit the cached pixmap.
+- The window background is logically `None`: there is no server-side fill that
+  the widget wants to keep. (If the base class still carries a background
+  pixel, the direct `return 0` path ensures `XClearArea` is not used.)
+
+`Wlabel` is the reference: `redraw_label()` fills the pixmap background and
+text, then copies it. `Wmarkdown`, `Wretex` and `Wbravo` follow the same rule.
+For `Wlabel`-derived controls, use the inherited `redraw_label()` path.
+
+### Rules of thumb
+
+- **Do not** set a visible background pixel/pixmap and also fill the whole
+  surface in `expose()` unless the background is the intentional cached frame.
+- **Do not** render in `set_values()` and also return `1`; that is the
+  double-draw bug fixed in `Wlabel`, `Wmarkdown`, `Wretex`, `Wtext` and
+  `Wbravo`.
+- **Do** use `XtExposeCompress*` (`compress_exposure`) to coalesce multiple
+  Expose events into one callback. It reduces callback count but does **not**
+  prevent the `XClearArea` itself.
+- **Do** avoid `XClearArea`-triggered redraws for high-frequency updates
+  (clocks, VU meters, seek bars, progress). Render into the backing pixmap and
+  return `0`.
+- **Do** test over remote X: the `XClearArea` → `Expose` → client paint cycle
+  is a round-trip and is much more visible than on a local display.
+- **Debug:** in a `MLS_DEBUG` build, set `XTCW_DEBUG_EXPOSE=1` to make
+  `Wlabel` warn about consecutive expose calls.
+
+### Quick decision table
+
+| Question | Answer |
+|---|---|
+| Does the widget own a reusable background image/texture? | Use model **A** (`WAudioChassis`). |
+| Does the widget render its complete content into a pixmap? | Use model **B** (`Wlabel`). |
+| Does `set_values()` already call the redraw function? | Return `0` after the render; do not also expose. |
+| Is the background only a solid theme colour? | Model **B**: paint it into the pixmap; do not rely on server fill. |
+| Are updates high-frequency (clock/VU/seek)? | Model **B**, direct blit, no `XClearArea`. |
 
 ## 13. Property Propagation in Composites
 
@@ -976,6 +1076,40 @@ For serialized snapshots (`save_state` / `load_state`):
   geometry negotiation can differ on a live display (e.g. `Wviewport`).
 - **Screenshots**: capture the initial frame (before any resize) and after a
   scrollbar drag to catch first-layout and clipping regressions.
+- **X11 update budgets**: `tests/test_xtrace_updates.sh` runs selected widget
+  tests through `xtrace` (fake display `:9` → private Xvfb) and checks
+  `CopyArea`, `PutImage`, `ClearArea`, `Expose` and synchronous reply counts.
+  This catches "too many updates / round-trips" regressions that a plain
+  pass/fail test misses. Inspect a trace manually with:
+
+  ```bash
+  xvfb-run -a bash -c 'xtrace -c -D :9 -d "$DISPLAY" -o /tmp/app.xtrace -- ./tests/test_wmarkdown'
+  tools/xtrace_stats.py /tmp/app.xtrace
+  ```
+
+  Use `-c` when the display has Xauthority (the `xvfb-run` case); use `-n`
+  for an unauthenticated `Xvfb -ac` display. Budgets are intentionally a bit
+  above the current baseline, not exact golden numbers.
+- **100 Mbit/s remote simulation**: `tools/x11_throttle_proxy.py` is a
+  protocol-agnostic TCP proxy that forwards X11 to a real TCP X server and
+  rate-limits both directions (default 100 Mbit/s, optional RTT). Example:
+
+  ```bash
+  # real X server with TCP; -l is required, otherwise xvfb-run appends
+  # -nolisten tcp after --server-args.
+  xvfb-run -a -l --server-args="-screen 0 1280x1024x24 -listen tcp -ac" \
+    bash -c '
+      python3 tools/x11_throttle_proxy.py --port 6009 \
+        --upstream 127.0.0.1:$(( ${DISPLAY#:} + 6000 )) \
+        --mbit 100 --rtt-ms 20 &
+      DISPLAY=127.0.0.1:9 ./apps/desktop/run.sh
+    '
+  ```
+
+  `tests/test_lui_100mbit.sh` runs exactly this desktop smoke test. The proxy
+  binds both `127.0.0.1` and `::1`; `localhost:9` therefore works as well as
+  `127.0.0.1:9`. For a live display with `xhost +`, forward to the normal TCP
+  port (`6000` for `:0`).
 - Keep widget tests self-checking (exit non-zero on failure) and add them to
   `tests/Makefile` and `tests/run_all_tests.sh`.
 

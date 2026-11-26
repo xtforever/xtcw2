@@ -10,8 +10,8 @@ local ui = [[
     (label :id "age_lbl" :label "Age:" :gridx 0 :gridy 2 :weightx 0 :weighty 0 :fill 3)
     (grid :id "age_box" :gridx 1 :gridy 2 :weightx 1 :weighty 0 :fill 3 :borderWidth 0
       (WspinBox :id "age_spin" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :fill 3 :value 25 :min 0 :max 120)
-      (button :id "age_down" :label "-" :gridx 1 :gridy 0 :weightx 0 :weighty 0 :fill 3 :width 32 :leftGap 8 :rightGap 8 :alignment 1 :callback "LUA(on_age_down)")
-      (button :id "age_up" :label "+" :gridx 2 :gridy 0 :weightx 0 :weighty 0 :fill 3 :width 32 :leftGap 8 :rightGap 8 :alignment 1 :callback "LUA(on_age_up)")
+      (button :id "age_down" :label "-" :gridx 1 :gridy 0 :weightx 0 :weighty 0 :fill 3 :width 32 :leftGap 8 :rightGap 8 :alignment "center" :callback "LUA(on_age_down)")
+      (button :id "age_up" :label "+" :gridx 2 :gridy 0 :weightx 0 :weighty 0 :fill 3 :width 32 :leftGap 8 :rightGap 8 :alignment "center" :callback "LUA(on_age_up)")
     )
     (grid :id "active_box" :gridx 2 :gridy 2 :weightx 1 :weighty 0 :fill 3 :borderWidth 0
       (label :id "active_lbl" :label "Active" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :fill 3)

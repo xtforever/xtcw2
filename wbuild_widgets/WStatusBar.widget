@@ -40,7 +40,7 @@
     $message_label = XtVaCreateManagedWidget("message", wlabelWidgetClass, $,
         "label", $message ? $message : "",
         "useSmallFont", True,
-        "alignment", 0,
+        "alignment", XfwfLeft,
         "leftGap", 0, "rightGap", 0,
         "topGap", 0, "bottomGap", 0,
         "borderWidth", 0,
@@ -283,3 +283,4 @@
 @incl <string.h>
 @incl "theme.h"
 @incl "xtcw/Wlabel.h"
+@incl <xtcw/Common.h>

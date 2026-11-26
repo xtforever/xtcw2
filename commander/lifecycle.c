@@ -7,6 +7,7 @@
 #include "mls.h"
 #include "task_manager.h"
 #include "theme.h"
+#include "wcl_compat.h"
 #include "xt_bridge.h"
 
 #include <X11/StringDefs.h>
@@ -194,6 +195,7 @@ void lifecycle_teardown(void)
     }
     xt_bridge_cleanup();
     font_cache_flush();
+    lui_wcl_shutdown();
     conststr_free();
     task_manager_cleanup();
     theme_destroy();

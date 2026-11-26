@@ -3,22 +3,26 @@
 
 CC ?= gcc
 CFLAGS ?= -Wall
-CFLAGS += -I.
+CFLAGS += -fPIC -I.
 
 SRCS = utf8.c
 OBJS = $(SRCS:.c=.o)
 
 LIB = libutf8.a
+SOLIB = libutf8.so
 
-all: $(LIB)
+all: $(LIB) $(SOLIB)
 
 $(LIB): $(OBJS)
 	ar rcs $@ $^
 
-install: $(LIB)
+$(SOLIB): $(OBJS)
+	$(CC) -shared -Wl,-soname,$(SOLIB) -Wl,-rpath,$(libdir) -o $@ $(OBJS)
+
+install: $(LIB) $(SOLIB)
 	mkdir -p $(incdir) $(libdir)
 	cp -p *.h $(incdir)/
-	cp -p $(LIB) $(libdir)/
+	cp -p $(LIB) $(SOLIB) $(libdir)/
 
 clean:
-	rm -f *.o *.a
+	rm -f *.o *.a *.so

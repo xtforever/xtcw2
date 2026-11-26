@@ -1,175 +1,81 @@
-/* Minimal MySQL query binding for LUI.
+/* Lazy loader for the optional MySQL binding.
  *
- * Lua API:
- *   db_query(opts, sql) -> { columns = {...}, rows = {...} } | nil, err
- *
- * opts: group (default "adminpanel"), host, port, user, password, database,
- *       socket, connect_timeout, read_timeout.
- *
- * Credentials normally come from ~/.my.cnf via MYSQL_READ_DEFAULT_GROUP.
+ * commander_runner no longer links libmysqlclient directly.  The real
+ * implementation lives in db_mysql.so and is loaded on the first db_query()
+ * call, so LUI apps that never touch a database do not map OpenSSL,
+ * libstdc++ and the MySQL client at startup.
  */
 
 #include "db_mysql.h"
-#include "lua_bridge.h"
 
-#include <mysql.h>
-#include <lua.h>
-#include <lauxlib.h>
+#include <dlfcn.h>
+#include <limits.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
-typedef struct {
-    char *group;
-    char *host;
-    char *user;
-    char *password;
-    char *database;
-    char *socket;
-    unsigned int port;
-    unsigned int connect_timeout;
-    unsigned int read_timeout;
-} db_opts_t;
+typedef int (*db_query_fn)(lua_State *);
 
-static char *dup_field(lua_State *L, int index, const char *key)
+static void *plugin_handle;
+static db_query_fn plugin_query;
+static char plugin_error[512];
+
+static void *open_plugin(const char *path)
 {
-    char *out = NULL;
-    lua_getfield(L, index, key);
-    if (lua_isstring(L, -1)) out = strdup(lua_tostring(L, -1));
-    lua_pop(L, 1);
-    return out;
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
 }
 
-static unsigned int int_field(lua_State *L, int index, const char *key)
+static void *load_plugin(void)
 {
-    unsigned int out = 0;
-    lua_getfield(L, index, key);
-    if (lua_isnumber(L, -1)) out = (unsigned int)lua_tointeger(L, -1);
-    lua_pop(L, 1);
-    return out;
-}
+    void *h = open_plugin("db_mysql.so");
+    char exe[PATH_MAX];
+    ssize_t n;
 
-static void opts_free(db_opts_t *o)
-{
-    free(o->group);
-    free(o->host);
-    free(o->user);
-    free(o->password);
-    free(o->database);
-    free(o->socket);
-    memset(o, 0, sizeof(*o));
-}
+    if (h) return h;
 
-static void push_error(lua_State *L, const char *msg)
-{
-    lua_pushnil(L);
-    lua_pushstring(L, msg ? msg : "unknown MySQL error");
-}
-
-static int l_db_query(lua_State *L)
-{
-    luaL_checktype(L, 1, LUA_TTABLE);
-    const char *sql = luaL_checkstring(L, 2);
-
-    db_opts_t o;
-    memset(&o, 0, sizeof(o));
-    o.group = dup_field(L, 1, "group");
-    o.host = dup_field(L, 1, "host");
-    o.user = dup_field(L, 1, "user");
-    o.password = dup_field(L, 1, "password");
-    o.database = dup_field(L, 1, "database");
-    o.socket = dup_field(L, 1, "socket");
-    o.port = int_field(L, 1, "port");
-    o.connect_timeout = int_field(L, 1, "connect_timeout");
-    o.read_timeout = int_field(L, 1, "read_timeout");
-    if (!o.group) o.group = strdup("adminpanel");
-
-    MYSQL *conn = mysql_init(NULL);
-    if (!conn) {
-        opts_free(&o);
-        push_error(L, "mysql_init failed");
-        return 2;
-    }
-
-    mysql_options(conn, MYSQL_SET_CHARSET_NAME, "utf8mb4");
-    if (o.group && o.group[0]) {
-        mysql_options(conn, MYSQL_READ_DEFAULT_GROUP, o.group);
-    }
-    unsigned int connect_timeout = o.connect_timeout ? o.connect_timeout : 5;
-    mysql_options(conn, MYSQL_OPT_CONNECT_TIMEOUT, &connect_timeout);
-    if (o.read_timeout) {
-        mysql_options(conn, MYSQL_OPT_READ_TIMEOUT, &o.read_timeout);
-    }
-
-    if (!mysql_real_connect(conn, o.host, o.user, o.password, o.database,
-                            o.port, o.socket, 0)) {
-        char err[512];
-        snprintf(err, sizeof(err), "%s", mysql_error(conn));
-        mysql_close(conn);
-        opts_free(&o);
-        push_error(L, err);
-        return 2;
-    }
-
-    if (mysql_real_query(conn, sql, (unsigned long)strlen(sql)) != 0) {
-        char err[512];
-        snprintf(err, sizeof(err), "%s", mysql_error(conn));
-        mysql_close(conn);
-        opts_free(&o);
-        push_error(L, err);
-        return 2;
-    }
-
-    MYSQL_RES *res = mysql_store_result(conn);
-    if (!res && mysql_field_count(conn) != 0) {
-        char err[512];
-        snprintf(err, sizeof(err), "%s", mysql_error(conn));
-        mysql_close(conn);
-        opts_free(&o);
-        push_error(L, err);
-        return 2;
-    }
-
-    lua_newtable(L); /* result */
-
-    lua_newtable(L); /* columns */
-    unsigned int ncols = res ? mysql_num_fields(res) : 0;
-    MYSQL_FIELD *fields = res ? mysql_fetch_fields(res) : NULL;
-    for (unsigned int i = 0; i < ncols; i++) {
-        lua_pushstring(L, fields[i].name ? fields[i].name : "");
-        lua_rawseti(L, -2, (lua_Integer)i + 1);
-    }
-    lua_setfield(L, -2, "columns");
-
-    lua_newtable(L); /* rows */
-    int row_index = 1;
-    if (res) {
-        MYSQL_ROW row;
-        while ((row = mysql_fetch_row(res)) != NULL) {
-            unsigned long *lengths = mysql_fetch_lengths(res);
-            lua_newtable(L);
-            for (unsigned int i = 0; i < ncols; i++) {
-                if (row[i]) {
-                    lua_pushlstring(L, row[i], (size_t)lengths[i]);
-                    lua_setfield(L, -2, fields[i].name ? fields[i].name : "");
-                } else {
-                    lua_pushnil(L);
-                    lua_setfield(L, -2, fields[i].name ? fields[i].name : "");
-                }
-            }
-            lua_rawseti(L, -2, row_index++);
+    n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        char *slash;
+        exe[n] = '\0';
+        slash = strrchr(exe, '/');
+        if (slash) {
+            char path[PATH_MAX];
+            *slash = '\0';
+            snprintf(path, sizeof(path), "%s/db_mysql.so", exe);
+            h = open_plugin(path);
+            if (h) return h;
         }
     }
-    lua_setfield(L, -2, "rows");
 
-    if (res) mysql_free_result(res);
-    mysql_close(conn);
-    opts_free(&o);
-    return 1;
+    snprintf(plugin_error, sizeof(plugin_error),
+             "db_query: cannot load db_mysql.so: %s",
+             dlerror() ? dlerror() : "not found");
+    return NULL;
+}
+
+static int lazy_db_query(lua_State *L)
+{
+    if (!plugin_query) {
+        plugin_handle = load_plugin();
+        if (!plugin_handle) {
+            lua_pushnil(L);
+            lua_pushstring(L, plugin_error);
+            return 2;
+        }
+        plugin_query = (db_query_fn)dlsym(plugin_handle, "db_mysql_query");
+        if (!plugin_query) {
+            snprintf(plugin_error, sizeof(plugin_error),
+                     "db_query: db_mysql.so has no db_mysql_query symbol: %s",
+                     dlerror() ? dlerror() : "unknown error");
+            lua_pushnil(L);
+            lua_pushstring(L, plugin_error);
+            return 2;
+        }
+    }
+    return plugin_query(L);
 }
 
 void db_mysql_register(lua_State *L)
 {
-    mysql_library_init(0, NULL, NULL);
-    lua_register(L, "db_query", l_db_query);
+    lua_register(L, "db_query", lazy_db_query);
 }

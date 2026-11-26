@@ -2,7 +2,7 @@ local gui = require('gui_xt')
 local ui = [[
 (window :id "w" :title "Wretex Widget Demo" :width 700 :height 500
   (grid :id "g" :weightx 1 :weighty 1
-    (label :id "info" :label "Wretex: Multiline Retex with SVG Import" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :alignment 1 :fontSize 16)
+    (label :id "info" :label "Wretex: Multiline Retex with SVG Import" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :alignment "center" :fontSize 16)
 
     (retex :id "simple" :text "This is a simple multiline paragraph.\nNewlines create new lines automatically.\nNo need for complex markup."
             :gridx 0 :gridy 1 :weightx 1 :weighty 1 :fill 3 :alignment 0 :fontSize 14)

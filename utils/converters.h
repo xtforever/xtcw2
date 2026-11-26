@@ -1,6 +1,8 @@
 #ifndef CONVERTERS_H
 #define CONVERTERS_H
 
+/* All xtcw type converters are implemented in converters.c. */
+
 #include <X11/IntrinsicP.h>
 
 #ifndef  XtRDistance

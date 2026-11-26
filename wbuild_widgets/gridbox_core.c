@@ -93,6 +93,7 @@
 #include <X11/Xmu/CharSet.h>
 #include <xtcw/GridboxP.h>
 #include "gridbox_core.h"
+#include "converters.h"
 typedef GridboxConstraintRec *GridboxConstraints;
 #include "mls.h"
 #include "theme.h"
@@ -163,8 +164,6 @@ static	void	layoutChild(GridboxWidget, Widget, Dimension *, Dimension *,
 static	XtGeometryResult
 		changeGeometry(GridboxWidget, int, int, int, XtWidgetGeometry *) ;
 
-static	Boolean	_CvtStringToFillType(Display *, XrmValuePtr, Cardinal *,
-			XrmValuePtr, XrmValuePtr, XtPointer *) ;
 #else
 static	void	GridboxClassInit() ;
 static	void	GridboxInit() ;
@@ -186,7 +185,6 @@ static	void	layoutChild() ;
 static	XtGeometryResult	GridboxQueryGeometry() ;
 static	XtGeometryResult	GridboxGeometryManager() ;
 static	XtGeometryResult	changeGeometry() ;
-static	Boolean	_CvtStringToFillType() ;
 #endif
 
 #define	XTCALLOC(n,type)	((type *) XtCalloc((n), sizeof(type)))
@@ -206,9 +204,7 @@ static	Boolean	_CvtStringToFillType() ;
 static	void
 GridboxClassInit()
 {
-    XtAddConverter( XtRString, XtRGravity, XmuCvtStringToGravity, NULL, 0) ;
-    XtSetTypeConverter( XtRString, XtRFillType, _CvtStringToFillType,
-	NULL, 0, XtCacheNone, (XtDestructor)NULL);
+    converters_init();
 }
 
 
@@ -420,6 +416,30 @@ gridbox_colors_changed(w)
 }
 
 
+static	Boolean
+GridboxNeedsPreferred( gb )
+    GridboxWidget gb;
+{
+    int i;
+
+    if( gb->gridbox.max_wids == NULL )
+      return True;
+
+    for( i = 0; i < gb->composite.num_children; ++i )
+      {
+	Widget child = gb->composite.children[i];
+	GridboxConstraints gc;
+
+	if( !XtIsManaged(child) )
+	  continue;
+	gc = (GridboxConstraints) child->core.constraints;
+	if( gc && !gc->gridbox.queried )
+	  return True;
+      }
+
+    return False;
+}
+
 static	XtGeometryResult
 GridboxQueryGeometry( widget, request, reply  )
     Widget widget;
@@ -427,10 +447,16 @@ GridboxQueryGeometry( widget, request, reply  )
 {
     GridboxWidget gb = (GridboxWidget)widget;
 
-    /* determine how much space the rows & columns need */
+    /* determine how much space the rows & columns need.  Before the
+     * Gridbox is realized, change_managed has not run yet, so the child
+     * preferred sizes may still be unqueried.  Query them here instead of
+     * caching a zero preferred size for the first XtQueryGeometry call. */
 
-    if( gb->gridbox.max_wids == NULL )
-      computeWidHgtInfo(gb) ;
+    if( GridboxNeedsPreferred(gb) )
+      {
+	getPreferredSizes(gb) ;
+	computeWidHgtInfo(gb) ;
+      }
 
     reply->request_mode = CWWidth | CWHeight;
     reply->width = gb->gridbox.total_wid;
@@ -1266,62 +1292,6 @@ changeGeometry(gb, req_width,req_height, queryOnly, reply)
 
 
 
-	/* RESOURCES */
-
-/* ARGSUSED */
-static	Boolean
-_CvtStringToFillType(dpy, args, num_args, fromVal, toVal, data)
-    Display	*dpy ;
-    XrmValuePtr args;		/* unused */
-    Cardinal    *num_args;      /* unused */
-    XrmValuePtr fromVal;
-    XrmValuePtr toVal;
-    XtPointer	*data ;
-{
-    String	str = (String)fromVal->addr ;
-    static FillType	fillType;
-
-    if( XmuCompareISOLatin1(str, "none") == 0  ||
-        XmuCompareISOLatin1(str, "fillnone") == 0 )
-      fillType = FillNone ;
-    else if( XmuCompareISOLatin1(str, "width") == 0  ||
-	     XmuCompareISOLatin1(str, "fillwidth") == 0  ||
-	     XmuCompareISOLatin1(str, "horizontal") == 0  ||
-	     XmuCompareISOLatin1(str, "x") == 0 )
-      fillType = FillWidth ;
-    else if( XmuCompareISOLatin1(str, "height") == 0  ||
-	     XmuCompareISOLatin1(str, "fillheight") == 0  ||
-	     XmuCompareISOLatin1(str, "vertical") == 0  ||
-	     XmuCompareISOLatin1(str, "y") == 0 )
-      fillType = FillHeight ;
-    else if( XmuCompareISOLatin1(str, "both") == 0  ||
-             XmuCompareISOLatin1(str, "fillboth") == 0  ||
-             XmuCompareISOLatin1(str, "all") == 0  ||
-             XmuCompareISOLatin1(str, "xy") == 0 )
-      fillType = FillBoth ;
-    else {
-      XtStringConversionWarning(fromVal->addr, XtRFillType);
-      return False ;
-    }
-
-    if( toVal->addr )
-    {
-      if( toVal->size < sizeof(fillType) )
-	return False ;
-      *((FillType *)toVal->addr) = fillType ;
-      /* XtConvertAndStore may have supplied a larger scratch buffer
-       * (e.g. 128 bytes).  Report the actual converted size; otherwise
-       * xt_bridge treats the value as a large struct and passes a pointer
-       * instead of the FillType integer to XtCreateWidget. */
-      toVal->size = sizeof(fillType) ;
-    }
-    else
-    {
-      toVal->size = sizeof(fillType) ;
-      toVal->addr = (XPointer) &fillType;
-    }
-    return True ;
-}
 
 
 /****************************************************************

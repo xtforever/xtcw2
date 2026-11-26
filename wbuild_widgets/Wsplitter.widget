@@ -30,6 +30,7 @@
 
 @proc destroy
 {
+    if ($dragging) XtUngrabPointer($, CurrentTime);
     if ($h_resize_cursor) {
         XFreeCursor(XtDisplay($), $h_resize_cursor);
         $h_resize_cursor = None;
@@ -112,6 +113,12 @@
 @proc motion
 {
     if ($dragging) return;
+    /* Motion over a child pane must clear the resize cursor: the child
+     * window inherits the splitter's cursor and would otherwise keep it. */
+    if (event->xmotion.subwindow != None) {
+        set_cursor($, 0);
+        return;
+    }
     update_cursor($, event->xmotion.x, event->xmotion.y);
 }
 
@@ -119,6 +126,7 @@
 {
     if (! $dragging) set_cursor($, 0);
 }
+
 
 @UTILITIES
 

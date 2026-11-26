@@ -18,6 +18,15 @@ int xtmanage_lua(lua_State *L);
 int xtunmanage_lua(lua_State *L);
 int xtdestroy_lua(lua_State *L);
 
+/* Multi-window app shells. */
+int xtcw_shell_create_lua(lua_State *L);
+int xtcw_shell_show_lua(lua_State *L);
+int xtcw_shell_destroy_lua(lua_State *L);
+int xtcw_shell_set_title_lua(lua_State *L);
+int xtcw_shell_raise_lua(lua_State *L);
+int xtcw_shell_fit_lua(lua_State *L);
+int xtcw_shell_set_geometry_lua(lua_State *L);
+
 /* Free the Lua-created widget name registry at shutdown. */
 void xt_bridge_cleanup(void);
 

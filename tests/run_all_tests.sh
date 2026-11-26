@@ -53,6 +53,18 @@ else
     echo "test_model SKIPPED (no lua interpreter)"
 fi
 
+echo "9b3. test_desktop_session (HDF desktop session round-trip)"
+"$ROOT/tests/test_desktop_session.sh"
+
+echo "9b4. test_desktop_session (pure-Lua HDF session store)"
+if command -v lua5.3 >/dev/null 2>&1; then
+    XTCW_ROOT="$ROOT" lua5.3 "$ROOT/tests/test_desktop_session.lua"
+elif command -v lua >/dev/null 2>&1; then
+    XTCW_ROOT="$ROOT" lua "$ROOT/tests/test_desktop_session.lua"
+else
+    echo "test_desktop_session.lua SKIPPED (no lua interpreter)"
+fi
+
 echo "9c. test_t1_menu (xtcw launcher menu)"
 "$ROOT/tests/test_t1_menu.sh"
 
@@ -230,6 +242,12 @@ echo "26d. test_wmarkdown (Markdown viewer widget)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wmarkdown"
 echo "26d. test_wlistview (multi-column list view)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wlistview"
+
+echo "26e. test_xtrace_updates (X11 request/round-trip budgets)"
+"$ROOT/tests/test_xtrace_updates.sh"
+
+echo "26f. test_lui_100mbit (desktop through 100 Mbit/s X11 proxy)"
+"$ROOT/tests/test_lui_100mbit.sh"
 echo "26e. test_wfilechooser (file chooser over WListView)"
 xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_wfilechooser"
 echo "26f. test_wsplitter (two-pane splitter layout and drag)"

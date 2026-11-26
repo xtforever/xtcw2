@@ -6,7 +6,8 @@ toolkit's theme/geometry model.
 
 Read this together with:
 
-- `wbuild_widgets/CONVENTIONS.md` — how to author the widget (syntax, geometry, theming)
+- `wbuild_widgets/CONVENTIONS.md` — how to author the widget (syntax, geometry, theming);
+  see §12.1 for the background-pixmap vs. Background-None rendering model
 - `themes.hdf` — the colour/metric/font values this guide names
 - `utils/theme.h` — the theme query API
 - `dialog-guide.md` — LLM-facing, operational dialog guide (decision rules,

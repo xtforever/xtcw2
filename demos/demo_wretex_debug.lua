@@ -2,7 +2,7 @@ local gui = require('gui_xt')
 local ui = [[
 (window :id "w" :title "Wretex Debug" :width 700 :height 500
   (grid :id "g" :weightx 1 :weighty 1
-    (label :id "info" :label "Wretex Debug: Two widgets with fixed size" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :alignment 1 :fontSize 16)
+    (label :id "info" :label "Wretex Debug: Two widgets with fixed size" :gridx 0 :gridy 0 :weightx 1 :weighty 0 :alignment "center" :fontSize 16)
 
     (retex :id "simple" :text "First retex widget\nWith two lines"
             :gridx 0 :gridy 1 :weightx 1 :weighty 1 :fill "both" :alignment 0 :fontSize 14

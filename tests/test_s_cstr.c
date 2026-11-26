@@ -23,11 +23,28 @@ void test_empty() {
     printf("test_empty passed\n");
 }
 
+void test_find() {
+    int h1 = s_cstr("FindMe");
+    assert(conststr_find_c("FindMe") == h1);
+    assert(conststr_find_c("NotThere") == 0);
+    assert(conststr_find_c("NotThere") == 0);
+
+    /* m-string and c-string lookups must share the same ordering, otherwise
+     * the binary search in conststr_find_c() breaks. */
+    int m = s_printf(0, 0, "%s", "Mixed");
+    int hm = s_mstr(m);
+    m_free(m);
+    assert(conststr_find_c("Mixed") == hm);
+    assert(s_cstr("Mixed") == hm);
+    printf("test_find passed\n");
+}
+
 int main() {
     m_init();
     conststr_init();
     test_interning();
     test_empty();
+    test_find();
     conststr_free();
     m_destruct();
     printf("All s_cstr tests passed\n");

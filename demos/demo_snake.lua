@@ -14,7 +14,7 @@ local ui = [[
                 :takeFocus TRUE)
 
     (label :id "hint" :label "Arrows/WASD · P pause · Esc quit"
-           :gridx 0 :gridy 1 :weightx 1 :weighty 0 :fill 3 :alignment 1 :fontSize 11)
+           :gridx 0 :gridy 1 :weightx 1 :weighty 0 :fill 3 :alignment "center" :fontSize 11)
 
     (button :id "quit_btn" :label "Quit" :gridx 0 :gridy 2 :weightx 1 :weighty 0
             :fill 3 :height 32 :callback "quit_cb")

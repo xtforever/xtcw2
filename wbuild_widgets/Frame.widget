@@ -194,27 +194,10 @@ changed.
 
 @methods
 
-@ |class_initialize| installs the type converters. The type converters
-back to String are installed as a convenience, so resources can be
-retrieved in readable form with |XtVaGetValues|.
-
+@ |class_initialize| installs the type converters centrally.
 @proc class_initialize
 {
-    static XtConvertArgRec screenArg[] = {
-    {XtBaseOffset, (XtPointer)XtOffset(Widget, core.screen), sizeof(Screen*)}};
-
-    XtSetTypeConverter(XtRString, XtRFrameType, cvtStringToFrameType,
-		       NULL, 0, XtCacheNone, NULL);
-    XtSetTypeConverter(XtRFrameType, XtRString, cvtFrameTypeToString,
-		       NULL, 0, XtCacheNone, NULL);
-
-    XtAddConverter(XtRString, XtRBitmap, XmuCvtStringToBitmap,
-		       screenArg, XtNumber(screenArg));
-
-    XtSetTypeConverter(XtRString, XtRShadowScheme, cvtStringToShadowScheme,
-		       NULL, 0, XtCacheNone, NULL);
-    XtSetTypeConverter(XtRShadowScheme, XtRString, cvtShadowSchemeToString,
-		       NULL, 0, XtCacheNone, NULL);
+    converters_init();
 }
 
 @ Much of the initialization that one would expect in the |initialize|
@@ -553,116 +536,6 @@ the frame type, will have to redefine the |set_shadow| action.
 
 @utilities
 
-@ The converters use the following macro.
-
-@def done(type, value) =
-  do {
-      if (to->addr != NULL) {
-	  if (to->size < sizeof(type)) {
-	      to->size = sizeof(type);
-	      return False;
-	  }
-	  *(type*)(to->addr) = (value);
-      } else {
-	  static type static_val;
-	  static_val = (value);
-	  to->addr = (XtPointer)&static_val;
-      }
-      to->size = sizeof(type);
-      return True;
-  } while (0)
-
-@exports
-
-@ |cvtStringToFrameType| converts the strings `raised', `sunken',
-`chiseled' and `ledged'. Case doesn't matter.
-
-@proc Boolean cvtStringToFrameType(Display *display, XrmValuePtr args,
-  Cardinal *num_args, XrmValuePtr from, XrmValuePtr to,
-  XtPointer *converter_data)
-{
-    String s = (String) from->addr;
-
-    if (*num_args != 0)
-	XtAppErrorMsg(XtDisplayToApplicationContext(display),
-		      "cvtStringToFrameType", "wrongParameters",
-		      "XtToolkitError",
-		      "String to frame type conversion needs no arguments",
-		      (String*) NULL, (Cardinal*) NULL);
-
-    if (XmuCompareISOLatin1(s, "raised") == 0) done(FrameType, XfwfRaised);
-    if (XmuCompareISOLatin1(s, "sunken") == 0) done(FrameType, XfwfSunken);
-    if (XmuCompareISOLatin1(s, "chiseled") == 0) done(FrameType, XfwfChiseled);
-    if (XmuCompareISOLatin1(s, "ledged") == 0) done(FrameType, XfwfLedged);
-    XtDisplayStringConversionWarning(display, s, XtRFrameType);
-    done(FrameType, XfwfRaised);
-}
-
-@proc Boolean cvtFrameTypeToString(Display *display, XrmValuePtr args,
-  Cardinal *num_args, XrmValuePtr from, XrmValuePtr to,
-  XtPointer *converter_data)
-{
-    if (*num_args != 0)
-	XtAppErrorMsg(XtDisplayToApplicationContext(display),
-		      "cvtFrameTypeToString", "wrongParameters",
-		      "XtToolkitError",
-		      "Fframe type to String conversion needs no arguments",
-		      (String*) NULL, (Cardinal*) NULL);
-    switch (*(FrameType*)from->addr) {
-    case XfwfRaised: done(String, "raised");
-    case XfwfSunken: done(String, "sunken");
-    case XfwfChiseled: done(String, "chiseled");
-    case XfwfLedged: done(String, "ledged");
-    default: XtError("Illegal FrameType");
-    }
-    return True;
-}
-
-@ The converter |cvtStringToShadowScheme| converts strings `color',
-`auto' and `stipple' to |XfwfColor|, |XfwfAuto| and |XfwfStipple|.
-
-@proc Boolean cvtStringToShadowScheme(Display *display, XrmValuePtr args,
-  Cardinal *num_args, XrmValuePtr from, XrmValuePtr to,
-  XtPointer *converter_data)
-{
-    String s = (String) from->addr;
-
-    if (*num_args != 0)
-	XtAppErrorMsg(XtDisplayToApplicationContext(display),
-		      "cvtStringToShadowScheme", "wrongParameters",
-		      "XtToolkitError",
-		      "String to shadow scheme conversion needs no arguments",
-		      (String*) NULL, (Cardinal*) NULL);
-
-    if (XmuCompareISOLatin1(s, "auto")==0) done(ShadowScheme, XfwfAuto);
-    if (XmuCompareISOLatin1(s, "color")==0) done(ShadowScheme, XfwfColor);
-    if (XmuCompareISOLatin1(s, "stipple")==0) done(ShadowScheme, XfwfStipple);
-    XtDisplayStringConversionWarning(display, s, XtRShadowScheme);
-    done(ShadowScheme, XfwfAuto);
-}
-
-@proc Boolean cvtShadowSchemeToString(Display *display, XrmValuePtr args,
-  Cardinal *num_args, XrmValuePtr from, XrmValuePtr to,
-  XtPointer *converter_data)
-{
-    if (*num_args != 0)
-	XtAppErrorMsg(XtDisplayToApplicationContext(display),
-		      "cvtShadowSchemeToString", "wrongParameters",
-		      "XtToolkitError",
-		      "Shadow scheme to String conversion needs no arguments",
-		      (String*) NULL, (Cardinal*) NULL);
-
-    switch (*(ShadowScheme*)from->addr) {
-    case XfwfAuto: done(String, "auto");
-    case XfwfColor: done(String, "color");
-    case XfwfStipple: done(String, "stipple");
-    default: XtError("Illegal ShadowScheme");
-    }
-    return True;
-}
-
-@utilities
-
 @ The variable |rcsid| isn't used for anything, except tracking of
 versions. The version number is that of the specification file (this
 file) from which the widget's source is build.
@@ -794,6 +667,7 @@ used to compute the value of the |topShadowColor| relative to the
 @incl <stdio.h>
 @incl <X11/Xmu/Converters.h>
 @incl <X11/Xmu/CharSet.h>
+@incl "converters.h"
 
 @ The stipple for the shadows is loaded from a bitmap file.
 

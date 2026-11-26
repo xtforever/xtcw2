@@ -3,10 +3,6 @@
 #include <stdarg.h>
 #include <printf.h>
 
-/* alphabetisch sortierte liste von mstr */
-static int CONSTSTR_DATA = 0;
-static int CS_ZERO = -1;
-
 // Custom printf handler function for the 'M' specifier
 static int
 mls_printf_handler(FILE *stream, const struct printf_info *info,
@@ -800,25 +796,6 @@ int m_memset(int ln, char c, int w)
 
 
 
-void
-conststr_free(void)
-{
-	m_free_list(CONSTSTR_DATA);
-	CONSTSTR_DATA = 0;
-	CS_ZERO = -1;
-}
-
-void
-conststr_init(void)
-{
-	if (!CONSTSTR_DATA) {
-		CONSTSTR_DATA = m_create(10, sizeof(int));
-		CS_ZERO = m_create(1, 1);
-		m_putc(CS_ZERO, 0);
-		m_puti(CONSTSTR_DATA, CS_ZERO);
-	}
-}
-
 int
 cmp_mstr(const void *a, const void *b)
 {
@@ -854,14 +831,6 @@ int s_strcmp_c( int mstr, const char *s )
 	return mstrcmp(mstr, 0, s);
 }
 
-static int
-mscmpc(const void *a, const void *b)
-{
-	const char *const *s = a;
-	const int *d = b;
-	return -mstrcmp(*d, 0, *s);
-}
-
 int m_str_from_file( char *filename )
 {
 	FILE *fp = fopen( filename, "r" );
@@ -878,78 +847,6 @@ int m_str_from_file( char *filename )
 	return db;     
 }
 
-
-/* schau nach ob s schon vorhanden ist, wenn ja liefere die vorhandene kopie,
-   sonst fuege ein kopie von s hinzu IDEE: x=m_create(); m_put(x,data); z=
-   conststr_lookup(x); free(x);
- */
-int
-conststr_lookup(int s)
-{
-	if (s_empty(s))
-		return CS_ZERO;
-	int p = m_binsert(CONSTSTR_DATA, &s, cmp_mstr_fast, 0);
-	if (p < 0) { // schon vorhanden
-		return INT(CONSTSTR_DATA, (-p) - 1);
-	}
-	TRACE(1, "ADD %d %s", p, CHARP(s));
-	return INT(CONSTSTR_DATA, p) = m_dub(s);
-}
-
-int
-conststr_lookup_c(const char *s)
-{
-	if (is_empty(s))
-		return CS_ZERO;
-	union {
-		const char *s;
-		int key;
-	} key;
-	key.s = s;
-	int p = m_binsert(CONSTSTR_DATA, &key, mscmpc, 0);
-	if (p < 0) {
-		return INT(CONSTSTR_DATA, (-p) - 1);
-	}
-	int k = s_printf(0, 0, "%s", s);
-	INT(CONSTSTR_DATA, p) = k;
-	return k;
-}
-
-/**
- * @brief Creates a constant string using vas_printf that does not need
- * deallocation. Uses vas_printf to generate a temporary string. Searches for
- * this string in the global storage:
- *        - If found, returns a handle to the existing string and frees the
- * temporary string.
- *        - Otherwise, inserts the temporary string into the global storage and
- * returns it.
- */
-int
-cs_printf(const char *format, ...)
-{
-	va_list ap;
-	va_start(ap, format);
-	int m = vas_printf(0, 0, format, ap);
-	va_end(ap);
-	int p = m_binsert(CONSTSTR_DATA, &m, cmp_mstr, 0);
-	if (p < 0) { // schon vorhanden
-		m_free(m);
-		return INT(CONSTSTR_DATA, (-p) - 1);
-	}
-	TRACE(1, "ADD const[%d]=%d:%s", p, m, CHARP(m));
-	return m;
-}
-
-void
-conststr_stats(void)
-{
-	int len, *d, p;
-	int cnt = m_len(CONSTSTR_DATA);
-	TRACE(4, "Count: %d", cnt);
-	len = cnt * (sizeof(int) + sizeof(struct ls_st));
-	m_foreach(CONSTSTR_DATA, p, d) { len += m_len(*d); }
-	TRACE(4, "Memory: %d", len);
-}
 
 int
 s_strncmp2(int s0, int p0, int s1, int p1, int len)

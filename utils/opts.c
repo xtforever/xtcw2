@@ -5,7 +5,6 @@
 #include <X11/Shell.h>
 #include <X11/Xmu/Editres.h>
 #include <X11/Vendor.h>
-#include <X11/Xaw/XawInit.h>
 #include <stdarg.h>
 
 #include "svar2.h"

@@ -4,7 +4,7 @@ local ui = [[
 (window :id "w" :title "DrawCanvas Paint" :width 520 :height 460
   (grid :id "g" :weightx 1 :weighty 1
     (label :id "hdr" :label "DrawCanvas — drag to draw"
-           :gridx 0 :gridy 0 :weightx 1 :weighty 0 :fill 3 :alignment 1 :fontSize 16)
+           :gridx 0 :gridy 0 :weightx 1 :weighty 0 :fill 3 :alignment "center" :fontSize 16)
 
     (DrawCanvas :id "c" :gridx 0 :gridy 1 :weightx 1 :weighty 1 :fill 3
                 :xftFont "Sans-12"
@@ -17,7 +17,7 @@ local ui = [[
                 :takeFocus TRUE)
 
     (label :id "note" :label "Drag to draw · C clears · Esc quits"
-           :gridx 0 :gridy 2 :weightx 1 :weighty 0 :fill 3 :alignment 1 :fontSize 12)
+           :gridx 0 :gridy 2 :weightx 1 :weighty 0 :fill 3 :alignment "center" :fontSize 12)
 
     (button :id "quit_btn" :label "Quit" :gridx 0 :gridy 3 :weightx 1 :weighty 0
             :fill 3 :height 34 :callback "quit_cb")

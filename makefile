@@ -13,7 +13,7 @@ TEXT_LIBS     = $(shell pkg-config --libs harfbuzz freetype2 fontconfig)
 X11_CFLAGS    = -I/usr/include/freetype2 -I/usr/local/include/freetype2
 NANOSVG_CFLAGS = -I$(CURDIR)/LuaRunner/nanosvg/src
 
-CFLAGS += -Wall -D_GNU_SOURCE -I$(CURDIR)/utils -I$(incdir) -I$(incdir)/xtcw $(CAIRO_CFLAGS) $(TEXT_CFLAGS) $(X11_CFLAGS) $(NANOSVG_CFLAGS)
+CFLAGS += -Wall -D_GNU_SOURCE -fPIC -I$(CURDIR)/utils -I$(incdir) -I$(incdir)/xtcw $(CAIRO_CFLAGS) $(TEXT_CFLAGS) $(X11_CFLAGS) $(NANOSVG_CFLAGS)
 
 ifeq ($(debug_enable),1)
 CFLAGS += -g -DMLS_DEBUG -O0
@@ -22,7 +22,7 @@ CFLAGS += -O3
 endif
 
 export CFLAGS
-export LDFLAGS += -L$(libdir) $(shell pkg-config --libs cairo cairo-xlib) $(TEXT_LIBS) -lXaw -lXmu -lXft -lXrender -lXpm -lXext -lX11 -lXt -lm
+export LDFLAGS += -L$(libdir) -Wl,-rpath,$(libdir) $(shell pkg-config --libs cairo cairo-xlib) $(TEXT_LIBS) -lXaw -lXmu -lXft -lXrender -lXpm -lXext -lX11 -lXt -lm
 
 .PHONY: all nanosvg plainc_headers wcl core retex widgets commander tests clean distclean run_tests build_tools libxtcw utf8 utf32
 
@@ -63,7 +63,7 @@ utf32: utf8
 	$(MAKE) -C utils/utf32
 	$(MAKE) -C utils/utf32 install
 
-# core depends on widget headers (e.g., focus-group.c needs Wheel.h)
+# core depends on widget headers (e.g., converters.c needs Common/Frame headers)
 core: widgets utf8 utf32
 	mkdir -p $(incdir)
 	cp -rp XPM $(incdir)/
@@ -94,10 +94,12 @@ libxtcw: core widgets retex
 	cp -p wbuild_widgets/tooltip.c build/source/ 2>/dev/null || true
 	cp -p wbuild_widgets/tooltip.h build/source/ 2>/dev/null || true
 	cp -p wbuild_widgets/gridbox_core.c build/source/ 2>/dev/null || true
+	# focus-group.c references Wheel symbols, so it belongs in libxtcw (not libutils).
+	cp -p utils/focus-group.c utils/focus-group.h build/source/ 2>/dev/null || true
 	# Create makefile in build/source if it doesn't exist
-	printf 'CC ?= gcc\nSRCS = $$(wildcard *.c)\nOBJS = $$(SRCS:.c=.o)\nDEPS = $$(OBJS:.o=.d)\nall: libxtcw.a\nlibxtcw.a: $$(OBJS)\n\tar rcs $$@ $$^\n-include $$(DEPS)\n' > build/source/makefile
+	printf 'CC ?= gcc\nSRCS = $$(wildcard *.c)\nOBJS = $$(SRCS:.c=.o)\nDEPS = $$(OBJS:.o=.d)\nall: libxtcw.a libxtcw.so\nlibxtcw.a: $$(OBJS)\n\tar rcs $$@ $$^\nlibxtcw.so: $$(OBJS)\n\t$$(CC) -shared -Wl,-soname,libxtcw.so -o $$@ $$^ -L$$(libdir) -Wl,-rpath,$$(libdir) -lretex -lnanosvg -lutils -lutf32 -lutf8 $$(LDFLAGS)\n-include $$(DEPS)\n' > build/source/makefile
 	$(MAKE) -C build/source CFLAGS="$(CFLAGS) -MMD -MP"
-	cp -p build/source/libxtcw.a $(libdir)/
+	cp -p build/source/libxtcw.a build/source/libxtcw.so $(libdir)/
 
 commander: libxtcw retex
 	$(MAKE) -C commander

@@ -9,12 +9,11 @@
 #define XtRXftFont "XftFont"
 #endif
 
-//
-// Add String converters for:
-// XtRXftColor			XftColor color
-// XtRXftFont			XftFont *font
-// XtRPixmap			Pixmap - wird von Xaw bereitgestellt
-//
+/*
+ * Compatibility entry point for callers that used to install only the Xft
+ * converters.  All xtcw type converters now live in converters.c and are
+ * registered by converters_init(); this wrapper simply calls it.
+ */
 void converters_xft_init(void);
 
 #endif

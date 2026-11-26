@@ -19,6 +19,7 @@ void conststr_init(void);
 void conststr_free(void);
 int conststr_lookup_c(const char *s);
 int conststr_lookup(int s);
+int conststr_find_c(const char *s);
 int cs_printf( const char *format, ... );
 
 inline static int s_cstr(const char *s) { return conststr_lookup_c(s); }

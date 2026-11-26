@@ -6,21 +6,27 @@ require('list_scrollbar')
 
 local M = {}
 
-function M.run(lui_source)
+function M.run_in(parent, lui_source)
     local ast = parser.parse(lui_source)
     if not ast then return nil, "Parse error" end
     local expanded_ast = macros.expand(ast)
     local first_widget = nil
     for _, node in ipairs(expanded_ast) do
-        local w = backend.build(node)
+        local w = backend.build(node, parent)
         if not first_widget and w then
             first_widget = w
         end
     end
-    -- Manage the root shell widget so it becomes visible
+    -- Manage the root container so it becomes visible inside the shell.
     if first_widget then
         gui.manage(first_widget)
     end
+    return first_widget
+end
+
+function M.run(lui_source)
+    local first_widget, err = M.run_in(nil, lui_source)
+    if not first_widget then return nil, err end
     return true
 end
 

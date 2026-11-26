@@ -162,10 +162,10 @@ local ui = [[
        :gridx 0 :gridy 2 :gridWidth 2 :weightx 1 :weighty 1 :fill 3
        :alignment 0 :fontSize 13 :autoHeight FALSE
        :height 160)
-    (button :id "run" :label "Run" :alignment 1
+    (button :id "run" :label "Run" :alignment "center"
        :gridx 0 :gridy 3 :weightx 1 :weighty 0 :fill 3
        :callback "LUA(on_run)")
-    (button :id "quit" :label "Quit" :alignment 1
+    (button :id "quit" :label "Quit" :alignment "center"
        :gridx 1 :gridy 3 :weightx 1 :weighty 0 :fill 3
        :callback "LUA(on_quit)")
   ))
