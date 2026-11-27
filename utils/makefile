@@ -1,20 +1,21 @@
 CC ?= gcc
 CFLAGS += -fPIC -fms-extensions -I. -Iutf8 -Iutf32 -I$(incdir) -I$(incdir)/xtcw
 
-# List of core objects from the original makefile_library
-OBJS = mls.o m_tool.o conststr.o m_table.o mapag_compat.o
-OBJS += ptable.o
-OBJS += rtable.o
-OBJS += xutil.o
-OBJS += ini_parse.tab.o ini_lex.lex.o ini_read2.o
-OBJS += njson_parse.tab.o njson_lex.lex.o njson_read.o
-OBJS += converters.o util.o xlayout.o wcreg2.o wcl_compat.o xprint2.o
-OBJS += micro_vars.o form_parse.o parser_util.o communication.o socket_log.o
-OBJS += theme.o theme_parse.o
-OBJS += XCC.o long.o choosecol.o
-OBJS += font.o ctx.o table256-crc16.o timer.o
-OBJS += cp2.o slop4.o slopnet.o command-parser.o mrb.o
-OBJS += svar2.o var5.o opts.o xt_error.o
+# List of core objects from the original makefile_library.  OBJ is exported by
+# the root makefile: `d` for debug (.od), empty for production (.o).
+OBJS = mls.o$(OBJ) m_tool.o$(OBJ) conststr.o$(OBJ) m_table.o$(OBJ) mapag_compat.o$(OBJ)
+OBJS += ptable.o$(OBJ)
+OBJS += rtable.o$(OBJ)
+OBJS += xutil.o$(OBJ)
+OBJS += ini_parse.tab.o$(OBJ) ini_lex.lex.o$(OBJ) ini_read2.o$(OBJ)
+OBJS += njson_parse.tab.o$(OBJ) njson_lex.lex.o$(OBJ) njson_read.o$(OBJ)
+OBJS += converters.o$(OBJ) util.o$(OBJ) xlayout.o$(OBJ) wcreg2.o$(OBJ) wcl_compat.o$(OBJ) xprint2.o$(OBJ)
+OBJS += micro_vars.o$(OBJ) form_parse.o$(OBJ) parser_util.o$(OBJ) communication.o$(OBJ) socket_log.o$(OBJ)
+OBJS += theme.o$(OBJ) theme_parse.o$(OBJ)
+OBJS += XCC.o$(OBJ) long.o$(OBJ) choosecol.o$(OBJ)
+OBJS += font.o$(OBJ) ctx.o$(OBJ) table256-crc16.o$(OBJ) timer.o$(OBJ)
+OBJS += cp2.o$(OBJ) slop4.o$(OBJ) slopnet.o$(OBJ) command-parser.o$(OBJ) mrb.o$(OBJ)
+OBJS += svar2.o$(OBJ) var5.o$(OBJ) opts.o$(OBJ) xt_error.o$(OBJ)
 
 LIB = libutils.a
 SOLIB = libutils.so
@@ -22,10 +23,13 @@ SHLIB_LIBS = $(shell pkg-config --libs cairo cairo-xlib) -lXmu -lXft -lXrender -
 
 all: $(LIB) $(SOLIB)
 
-$(LIB): $(OBJS)
-	ar rcs $@ $^
+# MODE_STAMP changes only when the root makefile switches debug/production, so
+# the archive is rebuilt from the selected mode's objects instead of reusing an
+# archive built from the other mode.
+$(LIB): $(OBJS) $(MODE_STAMP)
+	ar rcs $@ $(OBJS)
 
-$(SOLIB): $(OBJS)
+$(SOLIB): $(OBJS) $(MODE_STAMP)
 	$(CC) -shared -Wl,-soname,$(SOLIB) -Wl,-rpath,$(libdir) -o $@ $(OBJS) $(SHLIB_LIBS)
 
 install: $(LIB) $(SOLIB)
@@ -39,11 +43,15 @@ install: $(LIB) $(SOLIB)
 %.lex.c %.lex.h: %.l
 	flex -o$*.lex.c --header-file=$*.lex.h $<
 
+# Debug builds use .od objects (see the root makefile).
+%.o$(OBJ): %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 # Dependencies for generated files
-ini_lex.lex.o: ini_parse.tab.h
-ini_read2.o: ini_lex.lex.o
-njson_lex.lex.o: njson_parse.tab.h
-njson_read.o: njson_lex.lex.o
+ini_lex.lex.o$(OBJ): ini_parse.tab.h
+ini_read2.o$(OBJ): ini_lex.lex.o$(OBJ)
+njson_lex.lex.o$(OBJ): njson_parse.tab.h
+njson_read.o$(OBJ): njson_lex.lex.o$(OBJ)
 
 clean:
-	rm -f *.o *.a *.so *.tab.c *.tab.h *.lex.c *.lex.h
+	rm -f *.o *.od *.a *.so *.tab.c *.tab.h *.lex.c *.lex.h

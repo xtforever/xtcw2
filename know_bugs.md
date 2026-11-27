@@ -4990,3 +4990,46 @@ Textalignment bleiben korrekt.
 `apps/desktop/test_health.sh` und `tests/test_xtrace_updates.sh` laufen durch.
 
 **Files:** `wbuild_widgets/Wlabel.widget`
+
+## Build system: debug and production objects collided (now .od vs .o + mode stamp)
+
+**Symptom:** Switching `debug_enable` without a full `distclean` could link a
+debug binary against production objects (or the reverse). The resulting MLS
+handle mismatch surfaced as `Index(...) out of Bounds` / `Handle out of range`
+post-mortems, and the only reliable workaround was `make distclean` before
+every mode switch.
+
+**Cause:** Both modes wrote the same `.o` filenames and the same
+`libutils.a`/`libxtcw.so`/`commander_runner` paths. Make only tracks
+timestamps, not `CFLAGS`, so after a mode switch it happily reused objects and
+archives from the other mode. `re-tex/src/makefile` and the generated
+`build/source/makefile` had the same issue, and `commander_runner` did not
+depend on anything that changed when the mode changed.
+
+**Fix:** Adopt the mls object-suffix scheme:
+
+- The root `makefile` exports `OBJ=d` for debug and an empty `OBJ` for
+  production. Every toolkit makefile now names objects `.o$(OBJ)`, so a debug
+  build produces `.od` files and a production build keeps `.o` files.
+- The root `makefile` owns `build/.build-mode` (`MODE_STAMP`). It is rewritten
+  only when `debug_enable` actually changes, and every archive/shared library
+  plus `commander_runner`/`db_mysql.so` depends on it. A mode switch therefore
+  re-archives and relinks against the selected mode's objects, without
+  recompiling the other mode's objects.
+- The generated `build/source/makefile` uses the same `OBJ` split and
+  `MODE_STAMP`, so widget objects follow the scheme too.
+- `widgets` now depends on `plainc_headers`. A cleanroom `make commander`
+  previously failed on `Wlist-common.h` because that header is only installed
+  by `plainc_headers`, which was only a prerequisite of `all`.
+- `.gitignore` ignores `*.od`.
+
+**Verifikation:** Cleanroom builds `make distclean && make all` (debug) and
+`make distclean && make all debug_enable=0` (production) both complete.
+Switching back and forth without `distclean` keeps `.od` and `.o` separate,
+relinks the archives and the host, and the production `commander_runner`
+contains no `__asan` symbols while the debug one does. `test_mls_foundation`,
+`test_utf8`, `test_utf32` and `test_m_table` pass in both modes.
+
+**Files:** `makefile`, `utils/makefile`, `utils/utf8/makefile`,
+`utils/utf32/makefile`, `re-tex/src/makefile`, `wcl/makefile`,
+`commander/makefile`, `.gitignore`, `cookbook/scripts/build.sh`.

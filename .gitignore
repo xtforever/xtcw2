@@ -91,6 +91,7 @@ Wheel.tex
 
 input_test/input_test
 *.o
+*.od
 *.lo
 .gitnexus
 .venv/

@@ -6,18 +6,22 @@ CFLAGS ?= -Wall
 CFLAGS += -fPIC -I. -I../utf8
 
 SRCS = utf32.c
-OBJS = $(SRCS:.c=.o)
+# OBJ is exported by the root makefile: `d` for debug (.od), empty otherwise.
+OBJS = $(patsubst %.c,%.o$(OBJ),$(SRCS))
 
 LIB = libutf32.a
 SOLIB = libutf32.so
 
 all: $(LIB) $(SOLIB)
 
-$(LIB): $(OBJS)
-	ar rcs $@ $^
+$(LIB): $(OBJS) $(MODE_STAMP)
+	ar rcs $@ $(OBJS)
 
-$(SOLIB): $(OBJS)
+$(SOLIB): $(OBJS) $(MODE_STAMP)
 	$(CC) -shared -Wl,-soname,$(SOLIB) -Wl,-rpath,$(libdir) -o $@ $(OBJS) -L$(libdir) -Wl,-rpath,$(libdir) -lutf8
+
+%.o$(OBJ): %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 install: $(LIB) $(SOLIB)
 	mkdir -p $(incdir) $(libdir)
@@ -25,4 +29,4 @@ install: $(LIB) $(SOLIB)
 	cp -p $(LIB) $(SOLIB) $(libdir)/
 
 clean:
-	rm -f *.o *.a *.so
+	rm -f *.o *.od *.a *.so

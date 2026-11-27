@@ -6,7 +6,7 @@
 #
 # Always builds from the repository root so that the toolkit libraries and
 # commander_runner agree on MLS_DEBUG (mixing them crashes at runtime). A full
-# `make distclean` runs first, because the Makefiles do not track flag changes.
+# `make distclean` runs first so each mode is built from a cleanroom tree.
 set -euo pipefail
 
 MODE="${1:-}"

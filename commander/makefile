@@ -42,10 +42,14 @@ XORGLIB=-lXaw -lX11 -lXt -lXpm -lXext -lXmu -lXft -lfontconfig -lXrender -lm -lu
 CFLAGS += $(LUA_CFLAGS) $(MYSQL_CFLAGS) -I../LuaRunner
 
 T=commander_runner
-D=mls.o ctx.o m_tool.o
+D=mls.o$(OBJ) ctx.o$(OBJ) m_tool.o$(OBJ)
 ALL: ${T} db_mysql.so
 
 ${T}: ${D}
+
+# Debug builds use .od objects; OBJ is exported by the root makefile.
+%.o$(OBJ): %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 # Rule to generate SWIG wrapper
 ../LuaRunner/luaxt_wrap.c: ../LuaRunner/luaxt.i ../LuaRunner/luaxt.c
@@ -54,12 +58,14 @@ ${T}: ${D}
 # Depend on the toolkit archives so a rebuilt widget library forces a relink.
 COMMANDER_LIBS=$(libdir)/libxtcw.so $(libdir)/libutils.so $(libdir)/libretex.so $(libdir)/libnanosvg.so $(libdir)/libutf32.so $(libdir)/libutf8.so
 
-db_mysql.so: db_mysql_impl.o
-	$(CC) -shared -Wl,-soname,db_mysql.so -Wl,-rpath,$(libdir) -o $@ $^ $(LUA_LIBS) $(MYSQL_LIBS)
+db_mysql.so: db_mysql_impl.o$(OBJ) $(MODE_STAMP)
+	$(CC) -shared -Wl,-soname,db_mysql.so -Wl,-rpath,$(libdir) -o $@ $(filter %.o$(OBJ),$^) $(LUA_LIBS) $(MYSQL_LIBS)
 
-commander_runner: commander_runner.o task_manager.o lua_task_bindings.o lua_bridge.o xt_bridge.o proc_bridge.o lifecycle.o file_ops.o script_process.o db_mysql.o ../LuaRunner/luaxt.o ../LuaRunner/luaxt_wrap.o $(COMMANDER_LIBS)
-	$(CC) $(CFLAGS) -o $@ $(filter %.o,$^) $(LOADLIBES) $(LUA_LIBS) $(XORGLIB) -lpthread
+# MODE_STAMP forces a relink when debug_enable changes, so a debug host is
+# never linked against production libraries (and vice versa).
+commander_runner: commander_runner.o$(OBJ) task_manager.o$(OBJ) lua_task_bindings.o$(OBJ) lua_bridge.o$(OBJ) xt_bridge.o$(OBJ) proc_bridge.o$(OBJ) lifecycle.o$(OBJ) file_ops.o$(OBJ) script_process.o$(OBJ) db_mysql.o$(OBJ) ../LuaRunner/luaxt.o$(OBJ) ../LuaRunner/luaxt_wrap.o$(OBJ) $(COMMANDER_LIBS) $(MODE_STAMP)
+	$(CC) $(CFLAGS) -o $@ $(filter %.o$(OBJ),$^) $(LOADLIBES) $(LUA_LIBS) $(XORGLIB) -lpthread
 
 clean:
-	-${RM} *.o ${T} db_mysql.so
-	rm -f ../LuaRunner/luaxt.o ../LuaRunner/luaxt_wrap.o ../LuaRunner/luaxt_wrap.c
+	-${RM} *.o *.od ${T} db_mysql.so
+	rm -f ../LuaRunner/luaxt.o ../LuaRunner/luaxt.od ../LuaRunner/luaxt_wrap.o ../LuaRunner/luaxt_wrap.od ../LuaRunner/luaxt_wrap.c
