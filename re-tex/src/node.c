@@ -277,6 +277,10 @@ void node_free_tree(int node_handle) {
         node_list_free(n->list);
     } else if (n->type == NODE_PENALTY) {
         if (n->list) node_list_free(n->list);
+        else if (n->byte_len == 1 && n->shaped) {
+            shaping_cluster_free((ShapedCluster*)n->shaped);
+            n->shaped = NULL;
+        }
     } else if (n->type == NODE_SVG) {
         m_free(n->data);
     } else if (n->type == NODE_CHAR && n->shaped) {
@@ -295,6 +299,10 @@ void node_list_free(int list_handle) {
             node_list_free(n->list);
         } else if (n->type == NODE_PENALTY) {
             if (n->list) node_list_free(n->list);
+            else if (n->byte_len == 1 && n->shaped) {
+                shaping_cluster_free((ShapedCluster*)n->shaped);
+                n->shaped = NULL;
+            }
         } else if (n->type == NODE_SVG) {
             m_free(n->data);
         } else if (n->type == NODE_CHAR && n->shaped) {

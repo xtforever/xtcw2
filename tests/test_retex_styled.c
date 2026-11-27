@@ -385,6 +385,99 @@ static void test_justify_last_line_not_stretched(void)
     printf("test_justify_last_line_not_stretched passed\n");
 }
 
+static void test_layout_paragraph_chunk(void)
+{
+    /* "aa\nbb\n\ncc": paragraph 0 = [0,7), paragraph 1 = [7,9). */
+    const char *s = "aa\nbb\n\ncc";
+    RAtom atoms[16];
+    RetexParaFormat f[2];
+    RetexParagraph *full, *c0, *c1;
+    RetexLine fl[8], l0[8], l1[2];
+    int n, i;
+    double y1;
+
+    n = (int)strlen(s);
+    assert(n < (int)(sizeof(atoms) / sizeof(atoms[0])));
+    for (i = 0; i < n; i++)
+        atoms[i] = mkchar((uint32_t)(unsigned char)s[i], g_sans, 0, 16.0f);
+
+    memset(f, 0, sizeof(f));
+    f[0].align = RETEX_ALIGN_LEFT;
+    f[0].space_before = 6.0;
+    f[0].space_after = 4.0;
+    f[1].align = RETEX_ALIGN_LEFT;
+    f[1].space_before = 2.0;
+
+    full = retex_layout_styled_paras(g_be, atoms, n, 500.0, "Sans", 16.0,
+                                     f, 2, RETEX_ALIGN_LEFT);
+    assert(full != NULL);
+    assert(retex_paragraph_get_line_count(full) == 4);
+    assert(retex_paragraph_get_lines(full, fl, 8) == 4);
+
+    c0 = retex_layout_paragraph(g_be, atoms, 7, 500.0, "Sans", 16.0,
+                                &f[0], RETEX_ALIGN_LEFT, 0);
+    c1 = retex_layout_paragraph(g_be, atoms + 7, 2, 500.0, "Sans", 16.0,
+                                &f[1], RETEX_ALIGN_LEFT, 1);
+    assert(c0 && c1);
+    assert(retex_paragraph_get_line_count(c0) == 3);  /* no spurious 4th line */
+    assert(retex_paragraph_get_line_count(c1) == 1);
+
+    assert(retex_paragraph_get_lines(c0, l0, 8) == 3);
+    for (i = 0; i < 3; i++) {
+        assert(fabs(l0[i].y - fl[i].y) < 0.001);
+        assert(fabs(l0[i].height - fl[i].height) < 0.001);
+        assert(l0[i].start_byte == fl[i].start_byte);
+        assert(l0[i].end_byte == fl[i].end_byte);
+    }
+
+    assert(retex_paragraph_get_lines(c1, l1, 2) == 1);
+    /* The boundary gap is the interline glue (from the previous line depth
+     * and the next line height) plus the non-overlapping paragraph space. */
+    {
+        double prev_depth = l0[2].depth;
+        double next_h = l1[0].height - l1[0].depth;
+        double glue = 16.0 * 1.2 - prev_depth - next_h;
+        double bottom0 = l0[2].y + l0[2].height;
+        if (glue < 16.0 * 0.1) glue = 16.0 * 0.1;
+        y1 = bottom0 + glue +
+             (f[0].space_after > f[1].space_before
+                  ? f[0].space_after - f[1].space_before : 0.0);
+    }
+    assert(fabs((y1 + l1[0].y) - fl[3].y) < 0.001);
+    assert(fabs(l1[0].height - fl[3].height) < 0.001);
+    assert(l1[0].start_byte == fl[3].start_byte - 7);
+    assert(l1[0].end_byte == fl[3].end_byte - 7);
+
+    retex_paragraph_free(full);
+    retex_paragraph_free(c0);
+    retex_paragraph_free(c1);
+    printf("test_layout_paragraph_chunk passed\n");
+}
+
+static void test_long_line_greedy(void)
+{
+    /* A very long hard line (>1200 breakpoints) must use the O(n) greedy
+     * fallback instead of the O(n^2) Knuth-Plass DP, and still wrap. */
+    enum { WORDS = 1500, WLEN = 8 };
+    RAtom atoms[WORDS * (WLEN + 1)];
+    RetexParagraph *p;
+    int i, j, n = 0;
+
+    for (i = 0; i < WORDS; i++) {
+        for (j = 0; j < WLEN; j++)
+            atoms[n++] = mkchar((uint32_t)('a' + (i + j) % 26), g_sans, 0, 16.0f);
+        if (i + 1 < WORDS)
+            atoms[n++] = mkchar(' ', g_sans, 0, 16.0f);
+    }
+    p = retex_layout_paragraph(g_be, atoms, n, 300.0, "Sans", 16.0,
+                               NULL, RETEX_ALIGN_LEFT, 1);
+    assert(p != NULL);
+    assert(retex_paragraph_get_line_count(p) > 1);
+    assert(retex_paragraph_get_width(p) <= 320.0);
+    retex_paragraph_free(p);
+    printf("test_long_line_greedy passed\n");
+}
+
 static void test_emergency_break(void)
 {
     const char *s = "https://example.com/a/very/long/unbreakable/path";
@@ -424,6 +517,8 @@ int main(void)
     test_paragraph_spacing();
     test_compact_blank_lines();
     test_justify_last_line_not_stretched();
+    test_layout_paragraph_chunk();
+    test_long_line_greedy();
     test_emergency_break();
 
     g_be->destroy(g_be);

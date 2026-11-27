@@ -395,6 +395,30 @@ int rtable_get(const RTable *t, int pos, RAtom *out)
     return 1;
 }
 
+int rtable_get_range(const RTable *t, int pos, int n, RAtom *out)
+{
+    int idx, off, copied = 0;
+
+    if (!t || !out || n <= 0 || pos < 0 || pos >= t->len)
+        return 0;
+    if (!find_piece(t, pos, &idx, &off))
+        return 0;
+
+    /* Walk the piece list once; copy only the requested span. */
+    while (copied < n && idx < t->npieces) {
+        RPiece *p = &t->pieces[idx];
+        int avail = p->len - off;
+        int take = (n - copied < avail) ? (n - copied) : avail;
+        RAtom *src = buf_of(t, p->buf) + p->start + off;
+
+        memcpy(out + copied, src, (size_t)take * sizeof(RAtom));
+        copied += take;
+        idx++;
+        off = 0;
+    }
+    return copied;
+}
+
 RAtom *rtable_to_array(RTable *t, int *n)
 {
     RAtom *arr;

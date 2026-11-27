@@ -183,8 +183,11 @@ static void kp_move_node(Node *dst, Node *src)
         src->data = 0;
     else if (src->type == NODE_CHAR)
         src->shaped = NULL;
-    else if (src->type == NODE_PENALTY)
+    else if (src->type == NODE_PENALTY) {
         src->list = 0;
+        src->shaped = NULL;
+        src->byte_len = 0;
+    }
 }
 
 static void scale_word_box(Node *n, double s);
@@ -194,18 +197,45 @@ static void kp_move_hyphen_list(int line_nodes, Node *penalty, double scale)
     int hl, p;
     Node *hn;
 
-    if (!penalty || penalty->type != NODE_PENALTY || penalty->list <= 0)
+    if (!penalty || penalty->type != NODE_PENALTY)
         return;
-    hl = penalty->list;
-    m_foreach(hl, p, hn) {
-        Node copy;
-        kp_move_node(&copy, hn);
-        if (scale != 1.0)
-            scale_word_box(&copy, scale);
-        m_put(line_nodes, &copy);
+
+    /* Old representation: a one-element list containing the hyphen HBox. */
+    if (penalty->list > 0) {
+        hl = penalty->list;
+        m_foreach(hl, p, hn) {
+            Node copy;
+            kp_move_node(&copy, hn);
+            if (scale != 1.0)
+                scale_word_box(&copy, scale);
+            m_put(line_nodes, &copy);
+        }
+        node_list_free(hl);
+        penalty->list = 0;
+        return;
     }
-    node_list_free(hl);
-    penalty->list = 0;
+
+    /* New representation: hyphen glyph stored inline on the penalty. */
+    if (penalty->byte_len == 1) {
+        Node hn = {0};
+        hn.type = NODE_CHAR;
+        hn.data = '-';
+        hn.width = penalty->width;
+        hn.height = penalty->height;
+        hn.depth = penalty->depth;
+        hn.font_size = penalty->font_size;
+        hn.font_style = penalty->font_style;
+        hn.font_face_handle = penalty->font_face_handle;
+        hn.reverse_mode = penalty->reverse_mode;
+        hn.vertical_scale = 1.0f;
+        hn.source_offset = -1;
+        hn.shaped = penalty->shaped;
+        penalty->shaped = NULL;
+        penalty->byte_len = 0;
+        if (scale != 1.0)
+            scale_word_box(&hn, scale);
+        m_put(line_nodes, &hn);
+    }
 }
 
 static Node *first_char_node(Node *n)
@@ -400,6 +430,41 @@ int line_break_kp(int node_list, const LineBreakParams *params)
     }
     best[0] = 0.0;
 
+    /* Very long hard lines (e.g. a 12K-char single-line paragraph) make the
+     * O(breakpoints^2) DP dominate an edit.  Fall back to a greedy forward
+     * pass when there are no forced breaks; the reconstruction below is
+     * unchanged.  Normal paragraphs keep the optimal Knuth-Plass breaks. */
+    {
+        int has_forced = 0;
+        for (i = 1; i < nb; i++) {
+            int b = bp[i];
+            if (b < n && items[b].type == 2 && items[b].penalty >= 10000) {
+                has_forced = 1;
+                break;
+            }
+        }
+        if (nb > 1200 && !has_forced) {
+            int line_start = 0;
+            for (j = 1; j < nb; j++) {
+                int bj = bp[j];
+                int start = bp[line_start] + 1;
+                int first_line = (line_start == 0);
+                Scaled indent = first_line ? params->first_indent
+                                           : params->rest_indent;
+                Scaled target, natural;
+                if (indent < 0) indent = 0;
+                target = scaled_sub(params->width, indent);
+                target = scaled_sub(target, params->right_indent);
+                target = scaled_sub(target, params->left_skip.width);
+                target = scaled_sub(target, params->right_skip.width);
+                natural = scaled_sub(pw[bj], pw[start]);
+                if (natural > target && j > line_start + 1) {
+                    prev[j - 1] = line_start;
+                    line_start = j - 1;
+                }
+            }
+            prev[nb - 1] = line_start;
+        } else
     for (j = 1; j < nb; j++) {
         int bj = bp[j];
         int is_forced = 0;
@@ -489,6 +554,7 @@ int line_break_kp(int node_list, const LineBreakParams *params)
 
         if (is_forced)
             last_forced = j;
+    }
     }
 
     /* Reconstruct breakpoints from the end. */

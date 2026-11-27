@@ -3,7 +3,7 @@ CFLAGS ?= -I../utils -I../include -I. -DMLS_DEBUG
 CFLAGS += -fPIC -MMD -MP
 LIBS = $(shell pkg-config --libs cairo) -lm
 
-SRCS = scaled.c glue.c node.c token.c builder.c linebreak.c retex.c renderer.c math_node.c math_layout.c backend_cairo.c backend_xpixmap.c svg_factory.c shaping.c hyphen.c
+SRCS = scaled.c glue.c node.c token.c builder.c linebreak.c retex.c retex_doc.c renderer.c math_node.c math_layout.c backend_cairo.c backend_xpixmap.c svg_factory.c shaping.c hyphen.c
 # OBJ is exported by the root makefile: `d` for debug (.od), empty otherwise.
 OBJS = $(patsubst %.c,%.o$(OBJ),$(SRCS))
 # -MMD names the dependency file after the output file with a .d suffix, so

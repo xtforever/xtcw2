@@ -46,7 +46,7 @@ char *fallback_resources[] = {
     APP_NAME ".name: " APP_NAME,
     APP_NAME ".width: 600",
     APP_NAME ".height: 400",
-    "*traceLevel: 2",
+    "*traceLevel: 101",
     "*luafile: ex.lua",
     "*themeFile: themes.hdf",
     "*theme: dracula",
@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
 
     XInitThreads();
     m_init();
-    trace_level = 1;
+    trace_level = 101;
 
     {
         Arg shell_args[1];

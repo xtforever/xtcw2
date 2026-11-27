@@ -45,6 +45,10 @@
 @var int grid_width = 1
 @var int grid_height = 1
 @var int auto_resize = 1
+@  Maximum number of undo snapshots kept in memory (0 = unlimited).
+@var int undo_max = 200
+@  Maximum total bytes of undo snapshots (0 = unlimited).
+@var int undo_max_bytes = 67108864
 @var String fileForm = ""
 
 
@@ -72,6 +76,14 @@
 @var int lines_owned
 @var int col_hint
 @var int in_notify
+@  Undo/redo history: parallel lists of text snapshots and cursor positions.
+@var int undo_hist
+@var int undo_x
+@var int undo_y
+@var int undo_pos
+@var int undo_bytes
+@var int in_undo
+@var int in_load
 
 @CLASSVARS
 @var Atom XA_UTF8_STRING = 0
@@ -122,6 +134,15 @@
 
     ensure_line0($);
 
+    $undo_hist = m_create(10, sizeof(char*));
+    $undo_x = m_create(10, sizeof(int));
+    $undo_y = m_create(10, sizeof(int));
+    $undo_pos = -1;
+    $undo_bytes = 0;
+    $in_undo = 0;
+    $in_load = 0;
+    history_reset($);
+
     /* Respect an explicit :height/:width from the UI; otherwise derive the
      * size from the grid dimensions. */
     if( $height == 0 ) $height = $grid_pix_height * $grid_height;
@@ -139,9 +160,11 @@
     int h = new_line_handle($, s);
     m_put( $lines, &h );
     if( $rsel.y >= m_len($lines) ) $rsel.y = m_len($lines) - 1;
-    normalize_scroll($);
-    selection_draw($);
-    edit_notify($, KEDIT_LOAD);
+    if( !$in_load ) {
+        normalize_scroll($);
+        selection_draw($);
+        edit_notify($, KEDIT_LOAD);
+    }
 }
 
 @  Return the whole buffer as one XtMalloc'd, '\n'-separated string.
@@ -251,6 +274,7 @@
         form_free($FRM);
         $FRM = 0;
     }
+    history_free($);
     if( $lines_owned && $lines ) {
         free_lines_handle( $, $lines );
         $lines = 0;
@@ -349,6 +373,123 @@
 }
 
 
+@  Free all undo/redo snapshots.
+@proc void history_free($)
+{
+    int i;
+    if( $undo_hist ) {
+        for( i=0; i<m_len($undo_hist); i++ ) {
+            char **p = (char**)mls($undo_hist, i);
+            if( p && *p ) { XtFree(*p); *p = NULL; }
+        }
+        m_free($undo_hist);
+        $undo_hist = 0;
+    }
+    if( $undo_x ) { m_free($undo_x); $undo_x = 0; }
+    if( $undo_y ) { m_free($undo_y); $undo_y = 0; }
+    $undo_pos = -1;
+    $undo_bytes = 0;
+}
+
+@  Reset the history to the current buffer state.
+@proc void history_reset($)
+{
+    int i;
+    if( !$undo_hist ) return;
+    for( i=0; i<m_len($undo_hist); i++ ) {
+        char **p = (char**)mls($undo_hist, i);
+        if( p && *p ) { XtFree(*p); *p = NULL; }
+    }
+    m_clear($undo_hist);
+    m_clear($undo_x);
+    m_clear($undo_y);
+    $undo_pos = -1;
+    $undo_bytes = 0;
+    history_push($);
+}
+
+@  Push the current text and cursor as a new undo state.  Any redo states
+  after the current position are discarded.  The history is capped by
+  `undo_max` entries (0 = unlimited).
+@proc void history_push($)
+{
+    char *text;
+    int x, y;
+
+    if( $in_undo || !$undo_hist ) return;
+
+    while( m_len($undo_hist) > $undo_pos + 1 ) {
+        int last = m_len($undo_hist) - 1;
+        char **p = (char**)mls($undo_hist, last);
+        if( p && *p ) {
+            $undo_bytes -= (int)strlen(*p) + 1;
+            XtFree(*p);
+            *p = NULL;
+        }
+        m_remove($undo_hist, last, 1);
+        m_remove($undo_x, last, 1);
+        m_remove($undo_y, last, 1);
+    }
+
+    text = get_text($);
+    x = $rsel.x;
+    y = $rsel.y;
+    m_put($undo_hist, &text);
+    m_put($undo_x, &x);
+    m_put($undo_y, &y);
+    $undo_pos = m_len($undo_hist) - 1;
+    $undo_bytes += (int)strlen(text) + 1;
+
+    while( m_len($undo_hist) > 1 &&
+           (($undo_max > 0 && m_len($undo_hist) > $undo_max) ||
+            ($undo_max_bytes > 0 && $undo_bytes > $undo_max_bytes)) ) {
+        char **p = (char**)mls($undo_hist, 0);
+        if( p && *p ) {
+            $undo_bytes -= (int)strlen(*p) + 1;
+            XtFree(*p);
+            *p = NULL;
+        }
+        m_remove($undo_hist, 0, 1);
+        m_remove($undo_x, 0, 1);
+        m_remove($undo_y, 0, 1);
+        $undo_pos--;
+    }
+    if( $undo_bytes < 0 ) $undo_bytes = 0;
+}
+
+@  Replace the buffer with a history snapshot.  The cursor is restored by
+  the caller; this helper only rebuilds the lines and suppresses history
+  notifications during the load.
+@proc void restore_text($, const char *text)
+{
+    const char *p;
+    $in_undo = 1;
+    $in_load = 1;
+    lines_clear($);
+    p = text ? text : "";
+    while( 1 ) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        char *line = (char*)malloc(len + 1);
+        if( !line ) break;
+        memcpy(line, p, len);
+        line[len] = 0;
+        writeln($, line);
+        free(line);
+        if( !e ) break;
+        p = e + 1;
+    }
+    if( m_len($lines) == 0 ) {
+        char empty[1] = { 0 };
+        writeln($, empty);
+    }
+    $in_load = 0;
+    $in_undo = 0;
+    $has_selection = False;
+    $top_x = 0;
+    $top_y = 0;
+}
+
 @  Fire the widget's change callback exactly once per logical edit.
   Honours `$locked` and guards against re-entrancy (a callback may
   itself trigger another edit).
@@ -356,6 +497,9 @@
 {
     if( $locked ) return;
     if( $in_notify ) return;
+    if( $in_undo ) return;
+    if( kind != KEDIT_LOAD )
+        history_push($);
     $in_notify = 1;
     XtCallCallbackList( $, $callback, (XtPointer)(long)kind );
     $in_notify = 0;
@@ -426,6 +570,9 @@
 @proc redraw_full($)
 {
         int x; int y;
+        /* set_text() can run before realize (e.g. opening XEDIT_FILE at
+         * startup); there is no XftDraw yet in that case. */
+        if( !$draw ) return;
         for( x=0; x < $grid_width; x++ ) {
             for(y=0; y < $grid_height; y++ ) {
                 draw_glyph($,x,y );
@@ -1347,6 +1494,8 @@ ConvertSelection($, Atom * selection, Atom * target, Atom * type,
 @trans   <Ctrl>x:        cut_selection()
 @trans   <Ctrl>v:        insert_selection()
 @trans   <Ctrl>a:        select_all()
+@trans   <Ctrl>z:        undo()
+@trans   <Ctrl>y:        redo()
 @trans   <Key>Escape:    selection_clear()
 @trans   <Key>:          insert_char()
 
@@ -1431,6 +1580,7 @@ ConvertSelection($, Atom * selection, Atom * target, Atom * type,
 {
     if( ! num_params || ! params || ! params[0] ) return;
     lines_clear($);
+    $in_load = 1;
 
     const char *p = params[0];
     while( 1 ) {
@@ -1449,12 +1599,14 @@ ConvertSelection($, Atom * selection, Atom * target, Atom * type,
         char empty[1] = { 0 };
         writeln($, empty);
     }
+    $in_load = 0;
 
     $rsel.x = 0;
     $rsel.y = 0;
     $top_y = 0;
     $has_selection = False;
     redraw_full($);
+    history_reset($);
 }
 
 
@@ -1732,6 +1884,107 @@ ConvertSelection($, Atom * selection, Atom * target, Atom * type,
     edit_notify($, KEDIT_REMOVE);
 }
 
+
+@  Programmatic UTF-8 insertion at the cursor (LUI forms/tests).
+@proc insert_text
+{
+    if( ! num_params || ! params || ! params[0] ) return;
+    commit_input($, (unsigned char*)params[0], (int)strlen(params[0]));
+}
+
+@  Set the cursor to column x, line y (both zero-based).  Used by xedit's
+  search/replace code.
+@proc set_caret
+{
+    int x = 0, y = 0;
+    if( num_params && *num_params >= 1 && params[0] ) x = atoi(params[0]);
+    if( num_params && *num_params >= 2 && params[1] ) y = atoi(params[1]);
+    if( y < 0 ) y = 0;
+    if( m_len($lines) > 0 && y >= m_len($lines) ) y = m_len($lines) - 1;
+    $rsel.y = y;
+    $rsel.x = x;
+    $has_selection = False;
+    cursor_clamp_to_line($);
+    $col_hint = $rsel.x;
+    normalize_scroll($);
+    redraw_full($);
+}
+
+@  Set a selection from anchor (x0,y0) to caret (x1,y1).  All coordinates
+  are zero-based character columns/lines.
+@proc set_selection
+{
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    if( num_params && *num_params >= 4 ) {
+        if( params[0] ) x0 = atoi(params[0]);
+        if( params[1] ) y0 = atoi(params[1]);
+        if( params[2] ) x1 = atoi(params[2]);
+        if( params[3] ) y1 = atoi(params[3]);
+    }
+    if( y0 < 0 ) y0 = 0;
+    if( y1 < 0 ) y1 = 0;
+    if( m_len($lines) > 0 ) {
+        if( y0 >= m_len($lines) ) y0 = m_len($lines) - 1;
+        if( y1 >= m_len($lines) ) y1 = m_len($lines) - 1;
+    }
+    $sel_anchor_x = x0;
+    $sel_anchor_y = y0;
+    $rsel.x = x1;
+    $rsel.y = y1;
+    $has_selection = ( x0 != x1 || y0 != y1 );
+    $col_hint = x1;
+    normalize_scroll($);
+    redraw_full($);
+}
+
+@  Undo the last text change.
+@proc undo
+{
+    char **p;
+    int x, y;
+    if( !$undo_hist || $undo_pos <= 0 ) return;
+    $undo_pos--;
+    p = (char**)mls($undo_hist, $undo_pos);
+    restore_text($, (p && *p) ? *p : "");
+    x = INT($undo_x, $undo_pos);
+    y = INT($undo_y, $undo_pos);
+    $rsel.x = x;
+    $rsel.y = y;
+    cursor_clamp_to_line($);
+    $col_hint = $rsel.x;
+    normalize_scroll($);
+    redraw_full($);
+}
+
+@  Redo the next text change.
+@proc redo
+{
+    char **p;
+    int x, y;
+    if( !$undo_hist || $undo_pos + 1 >= m_len($undo_hist) ) return;
+    $undo_pos++;
+    p = (char**)mls($undo_hist, $undo_pos);
+    restore_text($, (p && *p) ? *p : "");
+    x = INT($undo_x, $undo_pos);
+    y = INT($undo_y, $undo_pos);
+    $rsel.x = x;
+    $rsel.y = y;
+    cursor_clamp_to_line($);
+    $col_hint = $rsel.x;
+    normalize_scroll($);
+    redraw_full($);
+}
+
+@proc SetFocus
+{
+    Widget shell, parent;
+    shell = parent = $;
+    while( parent ) {
+        if( XtIsShell(shell = parent) ) break;
+        parent = XtParent(parent);
+    }
+    XtSetKeyboardFocus(shell, $);
+}
 
 @proc insert_char
 {

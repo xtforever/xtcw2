@@ -438,6 +438,29 @@ For `Wlabel`-derived controls, use the inherited `redraw_label()` path.
 - **Debug:** in a `MLS_DEBUG` build, set `XTCW_DEBUG_EXPOSE=1` to make
   `Wlabel` warn about consecutive expose calls.
 
+### Widget method tracing (`WTRACE_METHOD`)
+
+`widget_trace.h` provides a debug-only method timer. Include it in `@IMPORTS`
+and put `WTRACE_METHOD($);` at the top of the method:
+
+```wbuild
+@IMPORTS
+@incl "widget_trace.h"
+
+@proc expose
+{
+    WTRACE_METHOD($);
+    ...
+}
+```
+
+With `trace_level > 100` it appends `ENTER` / `LEAVE` lines with timestamp,
+widget class/name and elapsed milliseconds to
+`/tmp/xtcw_widget_trace.log` (override with `XTCW_WIDGET_TRACE_LOG`).
+Repeated `ENTER` lines expose loops or excessive expose requests; a large
+`elapsed` value identifies slow methods. In non-`MLS_DEBUG` builds the macro
+compiles to nothing. `Wlabel` is instrumented as a reference.
+
 ### Quick decision table
 
 | Question | Answer |

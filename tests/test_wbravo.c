@@ -2,8 +2,14 @@
 #include <assert.h>
 #include <string.h>
 #include <X11/Intrinsic.h>
+#include <X11/IntrinsicP.h>
 #include <X11/StringDefs.h>
+#include <X11/Xft/Xft.h>
+#include "rtable.h"
+#include "conststr.h"
+#include "retex.h"
 #include "Wbravo.h"
+#include "WbravoP.h"
 
 static Widget ed;
 static XtAppContext app;
@@ -30,6 +36,11 @@ static void expect(const char *want)
                 want, got ? got : "(null)");
         assert(0);
     }
+}
+
+static int caret_cp(void)
+{
+    return ((WbravoWidget)ed)->wbravo.caret_cp;
 }
 
 int main(int argc, char **argv)
@@ -158,6 +169,34 @@ int main(int argc, char **argv)
         ins[0] = (String)"Y";
         act("insert_text", ins, 1);
         expect("aX\xC3\xA9Y");
+
+        /* vertical movement must cross paragraph boundaries and skip the
+         * blank separator line instead of jumping to the document start. */
+        a1[0] = (String)"aa\nbb\n\ncc\ndd";
+        act("set_text", a1, 1);
+        a1[0] = (String)"7";       /* start of "cc" */
+        act("set_caret", a1, 1);
+        assert(caret_cp() == 7);
+        act("move_up", NULL, 0);
+        assert(caret_cp() == 3);   /* start of "bb" */
+        act("move_down", NULL, 0);
+        assert(caret_cp() == 7);   /* back to "cc" */
+
+        /* at the document edges the caret must stay put */
+        a1[0] = (String)"12";      /* end of "dd" */
+        act("set_caret", a1, 1);
+        act("move_down", NULL, 0);
+        assert(caret_cp() == 12);
+        a1[0] = (String)"0";
+        act("set_caret", a1, 1);
+        act("move_up", NULL, 0);
+        assert(caret_cp() == 0);
+
+        /* A geometry request must terminate even when the parent returns
+         * XtGeometryAlmost with an empty reply (no window manager).  Before
+         * the set_values_almost fix this looped forever. */
+        XtVaSetValues(ed, XtNwidth, 1200, XtNheight, 900, NULL);
+        pump();
 
     }
 

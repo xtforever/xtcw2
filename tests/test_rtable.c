@@ -99,6 +99,37 @@ static void test_insert_look_preserved(void)
     printf("test_insert_look_preserved passed\n");
 }
 
+static void test_get_range(void)
+{
+    RTable *t = rtable_create();
+    RAtom out[8];
+
+    assert(rtable_get_range(t, 0, 4, out) == 0);   /* empty table */
+
+    rtable_load_plain(t, "abcdef", PLAIN);
+    insert_str(t, 3, "XY", BOLD);                  /* abcXYdef, several pieces */
+
+    assert(rtable_get_range(t, 0, 8, out) == 8);
+    assert(out[0].cp == 'a' && out[3].cp == 'X' &&
+           out[4].cp == 'Y' && out[7].cp == 'f');
+    assert(out[3].look.style == 1);
+
+    assert(rtable_get_range(t, 2, 3, out) == 3);
+    assert(out[0].cp == 'c' && out[1].cp == 'X' && out[2].cp == 'Y');
+
+    assert(rtable_get_range(t, 5, 10, out) == 3);  /* clamped at end */
+    assert(out[0].cp == 'd' && out[1].cp == 'e' && out[2].cp == 'f');
+
+    assert(rtable_get_range(t, 8, 1, out) == 0);   /* pos == len */
+    assert(rtable_get_range(t, -1, 1, out) == 0);
+    assert(rtable_get_range(t, 0, 0, out) == 0);
+    assert(rtable_get_range(t, 0, -1, out) == 0);
+    assert(rtable_get_range(t, 0, 1, NULL) == 0);
+
+    rtable_free(t);
+    printf("test_get_range passed\n");
+}
+
 static void test_object_atom(void)
 {
     RTable *t = rtable_create();
@@ -231,6 +262,7 @@ int main(void)
     conststr_init();
     test_load_query();
     test_insert_look_preserved();
+    test_get_range();
     test_object_atom();
     test_delete();
     test_undo_redo();

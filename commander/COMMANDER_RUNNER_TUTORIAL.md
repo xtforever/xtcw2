@@ -66,7 +66,7 @@ whose parent directory contains `lui/`.
 | Option | Resource | Description | Default |
 |--------|----------|-------------|---------|
 | `-Luafile <file>` | `*luafile` | LUI script to load | `ex.lua` |
-| `-Tracelevel <n>` | `*traceLevel` | Debug trace level (higher = more verbose) | `2` |
+| `-Tracelevel <n>` | `*traceLevel` | Debug trace level (higher = more verbose; >100 enables `WTRACE_METHOD` widget tracing) | `101` |
 
 These two are defined in `commander_runner.c`. The `WCL_XRM_OPTIONS` macro appends the
 standard Wcl options:
@@ -88,7 +88,7 @@ luarunner.allowShellResize: False
 luarunner.name: luarunner
 *width: 600
 *height: 400
-*traceLevel: 2
+*traceLevel: 101
 *luafile: ex.lua
 ```
 
@@ -765,7 +765,7 @@ no callback queue is used.
 
 ### Startup Sequence
 
-1. `XInitThreads()`, `m_init()`, `trace_level = 1`.
+1. `XInitThreads()`, `m_init()`, `trace_level = 101`.
 2. `XtOpenApplication(...)` creates the shell (class `sessionShellWidgetClass`).
 3. `XtcwRegister(app)`, `XpRegisterAll(app)`.
 4. `task_manager_init(app)` and register `copy_task`.

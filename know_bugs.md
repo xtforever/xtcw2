@@ -5295,3 +5295,415 @@ contains no `__asan` symbols while the debug one does. `test_mls_foundation`,
 **Files:** `makefile`, `utils/makefile`, `utils/utf8/makefile`,
 `utils/utf32/makefile`, `re-tex/src/makefile`, `wcl/makefile`,
 `commander/makefile`, `.gitignore`, `cookbook/scripts/build.sh`.
+
+## Wbravo: Cursor Up/Down blieb an Absatzgrenzen hängen
+
+**Symptom:** In `apps/xedit` bewegte sich der Cursor innerhalb eines Absatzes
+nach oben/unten, blieb aber an der ersten Zeile eines Absatzes stehen und kam
+nicht in den vorherigen Absatz.
+
+**Cause:** Absätze werden durch Leerzeilen getrennt. Diese Leerzeilen haben in
+`RetexLine` keine Source-Bytes (`start_byte = end_byte = -1`).
+`move_vertical()` nahm die Leerzeile als Ziel, `retex_paragraph_get_offset_at()`
+lieferte `-1`, und `set_caret_from_byte(-1)` klemmte den Cursor auf 0 bzw. die
+Bewegung wirkte wie ein No-op.
+
+**Fix:** `move_vertical()` überspringt in Bewegungsrichtung alle Zeilen ohne
+Source-Bytes und landet auf der nächsten echten Textzeile. Zusätzlich wird ein
+negativer Offset auf `target.start_byte` abgebildet, statt auf 0 zu klemmen.
+
+**File:** `wbuild_widgets/Wbravo.widget`
+
+**Test:** Neuer Block in `tests/test_wbravo.c` prüft
+`"aa\nbb\n\ncc\ndd"`: Up von `cc` landet auf `bb`, Down wieder auf `cc`;
+an Dokumentgrenzen bleibt der Cursor stehen. `apps/xedit/tests/smoke.sh`,
+`test_rich_wbravo` und `test_wbravo_state` bleiben grün.
+
+## xedit/Wbravo: Tippen in einer 27-KB-Datei blockierte ~400 ms pro Zeichen
+
+**Symptom:** Beim Editieren von `commander/COMMANDER_RUNNER_TUTORIAL.md`
+(27 KB, 843 Zeilen) in `apps/xedit` dauerte das Einfügen von zwei Zeichen etwa
+eine Sekunde. Das passte zu ~400 ms pro Tastendruck.
+
+**Cause:** Wbravo layoutet bei jedem Edit das komplette Dokument mit retex
+(Knuth-Plass) neu. Das ist für Rich-Text sinnvoll, aber für einen
+Plain-Text-Editor mit vielen Zeilen zu teuer. Der Benchmark mit Wbravo ergab
+`insert ≈ 0.40 s` pro Zeichen, `set_text ≈ 2.8 s`.
+
+**Fix:** Der xedit-MVP verwendet jetzt **KaroEd** als Editorfläche. KaroEd ist
+zeilenorientiert und zeichnet nur das sichtbare Zellraster neu. Benchmark mit
+derselben Datei: `insert ≈ 0.001–0.004 s`, `set_text ≈ 0.008 s`.
+
+Dafür wurden in KaroEd ergänzt:
+
+- Undo/Redo mit Text-Snapshots (`undo_max`, `undo_max_bytes`) und
+  `Ctrl+Z`/`Ctrl+Y`
+- Actions `insert_text`, `set_caret`, `set_selection`, `SetFocus`
+- Schneller Lade-/Restore-Pfad ohne Redraw und Callback pro Zeile
+- Guard in `redraw_full()`, damit `set_text()` vor `realize` nicht in einen
+  null `XftDraw` läuft
+
+**Files:** `apps/xedit/main.lua`, `apps/xedit/util.lua`,
+`wbuild_widgets/KaroEd.widget`, `apps/xedit/PORTING.md`,
+`apps/xedit/README.md`
+
+**Test:** `apps/xedit/tests/smoke.sh`, `apps/xedit/tests/test_util.lua`,
+`test_karoed_undo` (temporärer LUI-Test) und
+`make -C experimental/karo_widget test` (24/24) laufen durch.
+
+## Wbravo: Vollrelayout pro Tastendruck durch chunked RetexDocument ersetzt
+
+**Symptom:** Derselbe 27-KB-Fall wie oben (`insert ≈ 0.40 s`, `set_text ≈ 2.8 s`).
+Der KaroEd-Workaround umging das Problem, löste es aber nicht: Wbravo selbst
+layoutete weiterhin das ganze Dokument.
+
+**Cause:** `Wbravo.relayout()` rief bei jedem Edit
+`rtable_to_array()` + `retex_layout_styled_paras()` über alle Atome auf. retex
+kannte nur ein einziges `RetexParagraph` für das ganze Dokument.
+
+**Fix:** Neue chunked Document-API in `re-tex/src/retex_doc.c`:
+
+- `RetexAtomSource` (`length`/`get`) liest Atome über einen Callback aus der
+  Piece-Table; der Dokumentbaum dupliziert den Text nicht.
+- `RetexDocument` hält einen Chunk pro leerzeilengetrenntem Absatz (plus
+  Leading-Blank- und Empty-/All-Blank-Chunk). `retex_doc_set_atoms()` legt alle
+  Chunks an, `retex_doc_update()` legt nach Insert/Delete/Formatierung nur die
+  überlappenden Absätze neu und verwendet die übrigen `RetexParagraph*` per
+  Shift-Matching weiter (`atom_start - delta`) und nur bei gleichem `fmt`.
+- `retex_layout_paragraph()` legt einen Absatz-Chunk mit einem
+  `RetexParaFormat` und `default_align` an.
+- `retex_doc_get_line/get_caret_pos/get_offset_at/render_range` mappen globale
+  Zeilen-/Byte-/Y-Koordinaten auf die Chunks. Die Suche läuft über die
+  aggregierte Zeilenliste, damit Klicks in Leerzeilen und
+  `space_before/after`-Lücken dieselbe Zeile wie das Voll-Layout treffen.
+- `-1`-Marker von Leerzeilen bleiben beim Byte-Offset-Mapping erhalten.
+- `RetexLine` hat jetzt `depth`; der Doc berechnet die Interline-Glue an
+  Chunk-Grenzen (`font_size*1.2 - prev_depth - next_h`, min.
+  `font_size*0.1`) und stapelt mit
+  `y_next = y_prev + last_line.y + last_line.height + glue +
+  max(0, space_after - space_before)`. Ein nicht-letzter Chunk unterdrückt die
+  leere Schlußzeile nach seinem letzten Newline (`suppress_final_empty`), sonst
+  würde die nächste Absatzzeile doppelt entstehen.
+- Wbravo nutzt für Caret/Scroll/Maus/Rendering `retex_doc_*`; Insert/Delete und
+  Textformatierung rufen `retex_doc_update()`, Absatzformatierung
+  `retex_doc_relayout_paragraphs()`. Nur Undo/Redo, Laden, Font-/Breitenwechsel
+  machen noch ein Voll-Relayout.
+
+**Files:** `re-tex/src/retex_doc.c` (neu), `re-tex/src/retex.h`,
+`re-tex/src/retex.c`, `re-tex/src/makefile`, `utils/rtable.c`, `utils/rtable.h`,
+`wbuild_widgets/Wbravo.widget`, `tests/test_retex_doc.c` (neu),
+`tests/bench_wbravo.c` (neu), `tests/test_rtable.c`, `tests/test_retex_styled.c`,
+`tests/Makefile`, `tests/run_all_tests.sh`, `makefile`.
+
+**Test:** `tests/test_retex_doc.c` vergleicht Voll-Layout, Zeilenmetadaten,
+Caret/Hit-Test und Insert/Delete/Replace/Formatierungs-Updates mit
+`retex_layout_styled_paras()` (inkl. leerem Dokument, `"\n"`, `"\n\n"`,
+führenden Leerzeilen und `space_before/after`). `tests/bench_wbravo.c` misst
+200 Absätze à 3 Zeilen: `insert ≈ 6.6 ms/edit`, `delete ≈ 6.4 ms/edit`
+(vorher ≈ 400 ms). `test_wbravo`, `test_rich_wbravo`, `test_wbravo_state`,
+`test_wmarkdown`, `test_wretex`, `test_rtable`, `test_retex_styled` und
+`test_retex_doc` laufen grün.
+
+### Nachtrag: sehr lange Einzelzeilen (nb.txt) blockierten weiterhin
+
+**Symptom:** Nach dem Chunk-Umbau dauerte ein Insert mitten in `nb.txt`
+(586 KB) weiterhin ca. 1,5–2 s, obwohl die Datei 3664 Leerzeilen hat.
+
+**Cause:** Der Vorwort-Absatz in `nb.txt` ist **eine** harte Zeile mit 12 874
+Zeichen. Chunks sind absatzweise; dieser Absatz ist ein einziger Hard-Line-
+Chunk, und `line_break_kp()` brach ihn mit dem O(Breakpoints²)-Knuth-Plass-DP
+(~1500+ Breakpoints) bei jedem Edit komplett neu um. Zusätzlich war der erste
+Layout-Durchlauf kalt (Font-/Shaping-Cache) ~2 s.
+
+**Fix:** `line_break_kp()` fällt für harte Zeilen mit mehr als 1200
+Breakpoints und ohne forcierte Umbrüche auf einen gierigen O(n)-Vorwärtspass
+zurück (`prev[]` wird greedy gefüllt; die vorhandene Rekonstruktion bleibt
+unverändert). Normale Absätze behalten die optimalen Knuth-Plass-Umbrüche.
+
+**Messung:** Insert/Delete mitten in der 12,8K-Zeile: ~1,5 s → ~175 ms/edit
+(warm); normale mehrzeilige Absätze bleiben bei ~6,5 ms/edit.
+
+**Test:** `test_long_line_greedy` in `tests/test_retex_styled.c` legt eine
+1500-Wort-Zeile (>1200 Breakpoints) an und prüft Umbruch und Breite.
+
+**Files:** `re-tex/src/linebreak.c`, `tests/test_retex_styled.c`.
+
+## Wbravo: Endlos-Layout nach Fenster-Resize (set_values_almost)
+
+**Symptom:** `nb.txt` laden, einige Seiten scrollen, Fenster auf ~2000×2000
+vergrößern → CPU 100 %, endlose `node_create_char`/`node_pack_hbox`-Ausgaben,
+danach langes Hängen.
+
+**Cause:** `Wbravo.set_values_almost()` setzte bedingungslos
+`request->request_mode = CWWidth | CWHeight`, auch wenn die Shell
+`XtGeometryAlmost` mit leerem Reply (`reply->request_mode == 0`, z. B. ohne
+Window-Manager) zurückgab. Xt wiederholte die Geometrie-Anfrage dann endlos mit
+denselben (bzw. Müll-)Werten; jede Runde löste ein Wbravo-Relayout aus.
+
+**Fix:** `set_values_almost()` übernimmt jetzt exakt das Reply
+(`*request = *reply;`). Damit werden gültige Größen-Vorschläge akzeptiert und
+ein leeres Reply beendet die Negotiation statt sie zu wiederholen.
+
+**Test:** `tests/test_wbravo.c` ruft `XtVaSetValues(ed, XtNwidth, 1200,
+XtNheight, 900, ...)` auf; vor dem Fix hing dieser Aufruf, jetzt läuft er durch.
+
+**Files:** `wbuild_widgets/Wbravo.widget`, `tests/test_wbravo.c`.
+
+## MLS_DEBUG: Freigabe tausender Listen war O(n²) (langer Re-Layout-Stillstand)
+
+**Symptom:** Nach dem Resize/Re-Layout eines großen Dokuments (z. B. `nb.txt`,
+~4000 Absatz-Chunks, ~200k Knoten) blieb der Prozess ~45 s bei 100 % CPU hängen,
+bevor das neue Layout erschien.
+
+**Cause:** `_m_free()` rief `m_is_freed()`, das die Freiliste `FR` linear nach
+dem Handle durchsuchte. Beim Freigeben der alten Chunk-Bäume wuchs `FR` auf
+~200k Einträge; jeder Free scannte sie → O(n²).
+
+**Fix:** `m_is_freed()` prüft jetzt das bereits vorhandene `freed`-Flag im
+`DEB`-Owner-Record (`o->freed`) in O(1), statt `FR` zu scannen.
+
+**Messung:** Zweites `retex_doc_set_atoms()` auf `nb.txt` bei 1194 pt:
+48,9 s → 1,55 s. Das erste Layout bleibt ~3,5 s (kalt).
+
+**Test:** `test_mls_foundation`, `test_mls_ownership`, `test_mls_recursive`,
+`test_mls_stress` und `test_retex_doc` (mehrfaches `retex_doc_update` mit
+Chunk-Freigabe) laufen grün.
+
+**Files:** `utils/mls.c`.
+
+## Remote X11: MIT-SHM advertised, but `XShmAttach` fails → `XPutImage` fallback
+
+**Symptom:** A GUI started on `otto` via `ssh -X` (or via a reverse tunnel to
+the local X server) shows many `PutImage` requests and is much slower than the
+same app on the local display. `xdpyinfo` still lists `MIT-SHM`.
+
+**Cause:** MIT-SHM shares a memory segment between client and *server host*.
+With `ssh -X` the app runs on `otto`; OpenSSH's X11 proxy forwards the real
+server's extension list, so `XShmQueryExtension` is true, but `X_ShmAttach`
+fails (`BadRequest`). Through a reverse tunnel the real server sees the
+tunnel's loopback endpoint and may allow the request, but the shm id was
+created on `otto`, so `shmat()` on the server host fails (`BadAccess`). In both
+cases the toolkit must fall back to `XPutImage`, which sends every pixel over
+the network. A local client (Unix socket *or* TCP loopback) shares the same
+kernel and can use `XShmPutImage`.
+
+**Measurement:** `tools/x11_shm_probe.py` and
+`tools/compare_remote_x11.sh [host] [display]` run the same 100×100 probe
+locally, via `ssh -X` and via `ssh -R 6009:localhost:6001`. On the 100 Mbit
+link to `otto`: local SHM ~380k ops/s, `ssh -X`/tunnel ~260–290 ops/s
+(`XPutImage`, ~85–93 Mbit/s, link-bound). The two remote transports are
+equivalent here because the link, not the transport, is the bottleneck.
+
+**Probe gotchas:**
+- On Linux 5.10 (otto) `shmctl(shmid, IPC_RMID)` *before* `shmat()` makes
+  `shmat()` fail with `EINVAL`; mark the segment for deletion after
+  `XShmAttach()`.
+- TCP X11 clients have no peer credentials on the server side. Xorg's
+  `shm_access()` then checks the "other" permission bits, so a `0600` segment
+  is rejected with `BadAccess` even on loopback; create it `0666` like
+  `x11perf` does.
+
+**Files:** `tools/x11_shm_probe.py`, `tools/compare_remote_x11.sh`.
+
+## Wbravo: Resize mit nb.txt löste pro ConfigureNotify ein Vollrelayout aus
+
+**Symptom:** `nb.txt` laden, scrollen und das Fenster in kurzer Folge
+verändern. Jeder `ConfigureNotify` löste ein komplettes `relayout()` über
+~4000 Absätze aus (~1,5–3 s pro Schritt). Bei reinen Höhenänderungen wurde
+obwohl die Zeilenumbrüche unverändert bleiben – das Dokument neu gebaut.
+Zusammen mit den bereits gefixten Geometrie-/MLS-Problemen fühlte sich das
+wie ein Hänger bzw. Crash an.
+
+**Cause:**
+- `resize()` setzte immer `$layout_dirty = 1`, auch wenn sich nur `$height`
+  änderte.
+- `set_values_almost()` markierte auch bei leerem Reply oder reiner
+  Höhen-Geometrie ein Layout als nötig.
+- `relayout()` verwendete die ungekappte Widget-Breite, während das
+  Backing-Pixmap bei 4000 px gekappt wird.
+- `last_visible_line()`/`ensure_visible()` rechneten mit der ungekappten
+  Höhe; `schedule_redraw()` konnte vor `realize` einen Timer anlegen.
+
+**Fix:**
+- Neues privates `$layout_width`. `resize()` und `set_values_almost()` setzen
+  `$layout_dirty` nur noch bei einer echten Breitenänderung.
+- `relayout()` kappt die Layoutbreite auf 4000 px und merkt sie in
+  `$layout_width`.
+- Sichtbare Zeilen und `ensure_visible()` verwenden dieselbe gekappte Höhe
+  wie das Pixmap.
+- `set_values_almost()` beendet ein leeres Reply ohne Dirty-Flags;
+  `schedule_redraw()`/`redraw()` prüfen `realize` und `XtWindow()`.
+- `Wbravo` ist jetzt mit `WTRACE_METHOD` instrumentiert (`initialize`,
+  `destroy`, `set_values`, `realize`, `resize`, `expose`,
+  `set_values_almost`, `colors_changed`, `load_text`, `sync_layout`,
+  `relayout`, `update_cache`, `schedule_redraw`, `redraw_timeout`, `redraw`,
+  `ensure_visible`).
+
+**Test:** Neuer `tests/test_wbravo_resize` lädt `nb.txt` (falls vorhanden),
+scrollt 20 Seiten, prüft dass reine Höhen-Resizes `$layout_width` nicht
+ändern, und resized anschließend durch extreme Breiten/Höhen inkl. 1×1 und
+2000×2000 sowie Edit + erneutem Resize. Zusätzlich liefen
+`test_wbravo`, `test_rich_wbravo`, `test_wbravo_state` und `test_retex_doc`
+grün; ein ASan-Fuzz-Lauf mit 150 Edits + Resize-Serie auf `nb.txt` blieb
+sauber.
+
+**Files:** `wbuild_widgets/Wbravo.widget`, `tests/test_wbravo_resize.c`,
+`tests/Makefile`, `tests/run_all_tests.sh`,
+`commander/commander_runner.c`, `commander/COMMANDER_RUNNER_TUTORIAL.md`.
+
+## Build deps: `make all` needs mysqlclient + harfbuzz; mp3player needs mpg123/pulse
+
+**Symptom:** On a fresh Debian/Ubuntu machine `make all` fails while building
+`commander/db_mysql.so` (`mysql.h` missing) or because
+`pkg-config --cflags harfbuzz` fails. The mp3player's `mp3engine.so` also fails
+unless libmpg123/libpulse headers are present. `tools/install_dev_deps.sh`
+did not install any of these.
+
+**Fix:** `tools/install_dev_deps.sh` now installs
+`default-libmysqlclient-dev` (with a fallback check that accepts
+`libmysqlclient-dev` or `libmariadb-dev-compat`), `libharfbuzz-dev`,
+`libmpg123-dev`, `libpulse-dev`, `xauth`, `x11-xserver-utils` and `socat`.
+
+A new root-level `build.sh` installs the complete dependency set via apt and
+builds `make all`, the optional legacy `libwcl` (`--with-wcl`) and the
+mp3player C modules. It drops from root to the repository owner for the build,
+so artifacts are not root-owned, and it records `build/.build-host` to
+`make distclean` automatically when a copied build tree comes from another
+machine (`--incremental` disables that safety net).
+
+**Files:** `build.sh`, `tools/install_dev_deps.sh`.
+
+## Wbravo: Maus-Selektion in nb.txt dauerte ~10 Sekunden
+
+**Symptom:** `nb.txt` öffnen, Fenster auf 2000×1000 ziehen und mit der Maus
+Text markieren. Die Selektion hing mehrere Sekunden hinter dem Cursor her
+(bzw. dauerte ~10 s).
+
+**Cause:** Jedes `ButtonMotion`-Event rief `extend_selection()` →
+`set_caret_from_byte()` → `redraw()` direkt auf. `redraw()` rendert die
+komplette sichtbare Seite neu (`update_cache()` + `apply_selection()` +
+`retex_doc_render_range()`), was bei 2000×1000 und `nb.txt` ca. 13–15 ms pro
+Event kostete. Zusätzlich rendete `sync_layout()` bei jedem Event erneut,
+sobald `$dirty` gesetzt war, obwohl das Dokument bereits aktuell war.
+
+**Fix:**
+- `set_cursor()` und `extend_selection()` setzen nur noch `$dirty` und rufen
+  `schedule_redraw()` auf; der bestehende Xt-Timer koalesziert die
+  Mausbewegungen (max. ein Redraw pro `exposeInterval`).
+- `sync_layout()` rendert nur noch bei `$layout_dirty`, nicht bei reinem
+  `$dirty`. Hit-Testing/Caret-Berechnung brauchen kein Neuzeichnen.
+- Debug-Zähler `$dbg_redraw_count` (nur `MLS_DEBUG`) macht die Koaleszierung
+  im Test prüfbar.
+
+**Messung:** 200 synthetische Drag-Events auf `nb.txt` bei 2000×1000:
+~2900 ms vorher → ~49 ms nachher (ASan: ~74 ms), Redraws 207 → 7.
+
+**Test:** `tests/test_wbravo_resize` scrollt 20 Seiten, simuliert 200
+Selektions-Motion-Events, prüft `dbg_redraw_count` (max. 10 Redraws für 200
+Events), dass die Selektion tatsächlich wächst und dass der koaleszierte
+Redraw anschließend läuft. `test_wbravo`, `test_rich_wbravo`,
+`test_wbravo_state` und `test_retex_doc` bleiben grün.
+
+**Files:** `wbuild_widgets/Wbravo.widget`, `tests/test_wbravo_resize.c`.
+
+### Nachtrag: Maus-Selektion wurde nach dem Koaleszieren nicht mehr gezeichnet
+
+**Symptom:** Nach der Umstellung auf `schedule_redraw()` ließ sich mit der
+Maus zwar noch ein Caret/Anker setzen, aber die Auswahl wurde nicht mehr
+sichtbar markiert.
+
+**Cause:** `schedule_redraw()` plante nur den Timer. Der Callback
+`redraw_timeout()` zeichnet aber ausschließlich, wenn `$render_pending` gesetzt
+ist. `resize()`/`expose()` setzten das Flag, die neuen
+Selektionsaufrufe nicht.
+
+**Fix:** `schedule_redraw()` setzt jetzt selbst `$render_pending = TRUE`,
+bevor es den Timer plant. Damit werden alle Redraw-Anfragen (Resize, Expose,
+`set_values`, Maus-Selektion) zuverlässig gerendert.
+
+**Test:** `tests/test_wbravo_resize` wartet vor dem Drag auf einen sauberen
+Zustand, entfernt einen evtl. noch laufenden Expose-Timer, setzt
+`render_pending = False` und prüft nach 200 Motion-Events, dass (a) die
+Selektion gewachsen ist, (b) höchstens 10 Redraws liefen und (c) der
+koaleszierte Redraw anschließend tatsächlich ausgeführt wurde.
+
+**Files:** `wbuild_widgets/Wbravo.widget`, `tests/test_wbravo_resize.c`.
+
+## Retex: übermäßig viele kleine MLS-Arrays (Performance)
+
+**Verdacht:** Retex benutzt MLS-Arrays nicht als Arrays, sondern legt für
+jedes Objekt ein eigenes Array an (Handle = Objekt-ID), was viele Allokationen
+und schlechte Cache-Lokalität verursacht.
+
+**Messung mit `nb.txt` (586.742 Bytes, 3.664 Chunks, 17.886 Zeilen,
+`retex_doc_set_atoms`, 500 pt Breite, 16 pt Sans):**
+
+- 299.671 `_m_create`-Aufrufe.
+- 52.140 Arrays mit Kapazität 1 (17,4 %), alle mit Länge 1.
+- 48.475 Arrays mit Kapazität 2 (16,2 %), alle mit Länge 1.
+- 150.401 Arrays mit Kapazität 8 (50,2 %), überwiegend Länge 2–6.
+- Array-Puffer zusammen ca. 212 MB; Peak-Heap (Massif) ca. 346 MB.
+- Chunked Layout ca. 1,19 s.
+
+**Bewertung:** Der Verdacht ist im Kern richtig, aber nicht vollständig:
+
+- Die 1-Element-Arrays sind real: Root-VBox pro Chunk (3.664) plus
+  Hyphen-Penalty-Liste und Hyphen-HBox pro Trennstelle. Zusammen ca. 100.614
+  Arrays / ca. 19 MB. Sie sind aber nicht der größte Posten.
+- Der dominante Posten sind 150.401 Wort-Arrays mit Kapazität 8
+  (ca. 133 MB), meist nur 2–6 Nodes. Jedes Wort bekommt eine eigene
+  Heap-Allokation; die Nodes liegen dadurch über den ganzen Heap verstreut.
+- Zusätzlich werden große temporäre Listen (`tokenize_plain`, `line_break_kp`)
+  mit MLS angelegt, die den Peak weiter treiben.
+
+**Umgesetzter erster Fix (Inline-Hyphen):** Ein Hyphen-Penalty speichert das
+Hyphen-Glyph jetzt direkt in den vorhandenen `Node`-Feldern (`width`, `height`,
+`depth`, Font, `shaped`, Marker `byte_len == 1`). Die früheren zwei MLS-Arrays
+pro Trennstelle entfallen; das Glyph wird erst beim tatsächlichen Zeilenumbruch
+materialisiert. `node_free_tree`/`node_list_free` und `kp_move_hyphen_list`
+behandeln beide Repräsentationen.
+
+**Messung nach Fix:** 202.721 statt 299.671 Allokationen (−32,4 %),
+nur noch 3.665 1-Element-Arrays (nur Root-VBox), keine Kapazität-2-Arrays
+mehr. Peak-Heap und Layoutzeit bleiben nahezu unverändert, weil die
+Wort-Arrays dominieren.
+
+**Nächster sinnvoller Schritt (noch nicht umgesetzt):** Wort-Character-Nodes
+direkt in das `para_nodes`-Array des Absatzes schreiben und Zeilenumbrüche nur
+über Glue/Penalty erlauben. Dann entfallen die 150.401 Wort-Arrays; die
+Zeilen-HBoxen enthalten die Character-Nodes direkt. Das ist eine größere
+Änderung an `append_*_hyphenated_word`, `append_word_box_split` und der
+Linebreak-/Renderer-Traversierung und braucht Vergleichstests der
+Zeilenmetadaten gegen den aktuellen Stand.
+
+**Test:** `tests/test_retex_plain.c` um `test_hyphenation` erweitert
+(de_DE, schmales Maß, Rendern und Freigeben); unter ASan sauber.
+`test_retex_styled`, `test_retex_hit`, `test_retex_rich_lines`,
+`test_rich_wbravo`, `test_wbravo_resize`, `test_retex_doc` bleiben grün.
+
+**Files:** `re-tex/src/retex.c`, `re-tex/src/linebreak.c`, `re-tex/src/node.c`,
+`tests/test_retex_plain.c`.
+
+### Benchmark vorher/nachher (Inline-Hyphen)
+
+Neu: `tests/bench_retex_layout.c`, baubar mit `make bench`. Es misst
+`retex_doc_set_atoms()` auf `nb.txt` (500 pt, 16 pt Sans) und meldet
+Layoutzeit, Heap-Delta, Peak-RSS und MLS-Handle-High-Water.
+
+5 Läufe, Median:
+
+| Metrik | vorher | nachher | Differenz |
+|---|---:|---:|---:|
+| Layoutzeit | 1236 ms | 1204 ms | −2,6 % |
+| Heap-Delta | 246.362 KB | 245.735 KB | −627 KB |
+| Peak-RSS | 329.136 KB | 328.392 KB | −744 KB |
+| MLS-Handles (High-Water) | 172.057 | 171.958 | −99 |
+| `_m_create`-Aufrufe | 299.669 | 202.719 | −32,4 % |
+| 1-Element-Arrays | 52.139 | 3.664 | −93 % |
+| angeforderte Array-Bytes | 212,2 MB | 193,6 MB | −18,6 MB |
+
+Die Zeilen-/Absatzzahlen und die Dokumenthöhe sind identisch
+(17.886 Zeilen, 3.664 Absätze, 387.667,9 pt). Der Fix reduziert also
+Allokations-Churn und Array-Bytes deutlich, aber nicht Peak/Laufzeit:
+Die 150.401 Wort-Arrays mit Kapazität 8 dominieren weiterhin. Der nächste
+Schritt bleibt das direkte Ablegen der Character-Nodes im Absatz-Array.

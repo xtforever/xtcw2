@@ -1,10 +1,12 @@
 #include <stdio.h>
 #include <assert.h>
 #include <math.h>
+#include <stdlib.h>
 #include "mls.h"
 #include "conststr.h"
 #include "backend_cairo.h"
 #include "retex.h"
+#include "hyphen.h"
 
 static Backend *g_be;
 
@@ -69,6 +71,34 @@ static void test_wrap(void)
     assert(n > 1); /* wrapped into several visual lines */
     retex_paragraph_free(p);
     printf("test_wrap passed\n");
+}
+
+static void test_hyphenation(void)
+{
+    int n = 0;
+    int *breaks;
+    RetexParagraph *p;
+    RetexLine lines[16];
+
+    retex_set_language("de_DE");
+    breaks = hyphen_breaks("Silbentrennung", 14, &n);
+    if (!breaks || n == 0) {
+        free(breaks);
+        printf("test_hyphenation skipped (no dictionary)\n");
+        return;
+    }
+    free(breaks);
+
+    /* Narrow measure forces a break inside the long German word.  This
+     * exercises the inline hyphen representation (no one-element MLS list
+     * per hyphenation point). */
+    p = lay("Silbentrennung Silbentrennung", 45);
+    assert(p != NULL);
+    assert(retex_paragraph_get_line_count(p) > 1);
+    assert(retex_paragraph_get_lines(p, lines, 16) > 1);
+    retex_paragraph_render(p, g_be, 10, 10, NULL, 0);
+    retex_paragraph_free(p);
+    printf("test_hyphenation passed\n");
 }
 
 static void test_caret_and_hit(void)
@@ -159,6 +189,7 @@ int main(void)
     test_hard_breaks_and_blank_lines();
     test_trailing_newline_and_empty();
     test_wrap();
+    test_hyphenation();
     test_caret_and_hit();
     test_unicode_lines();
     test_trailing_space_caret();

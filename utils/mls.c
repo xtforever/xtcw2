@@ -981,12 +981,16 @@ int m_free_hdl( int h )
  */
 int m_is_freed(int h)
 {
-	if (!FR) return 0;
+	/* The debug owner list already records the freed flag per handle, so
+	 * check it directly.  Scanning FR here was O(n) per free and made
+	 * tearing down thousands of lists (e.g. a full re-layout) O(n^2). */
+	if (!DEB) return 0;
 	h &= 0xffffff;
-	for (int i = 0; i < FR->l; i++) {
-		if (*(int*)lst_peek(FR, i) == h) return 1;
+	if (h < 1 || h > m_len(DEB)) return 0;
+	{
+		lst_owner *o = (lst_owner *)mls(DEB, h - 1);
+		return o && o->freed;
 	}
-	return 0;
 }
 
 

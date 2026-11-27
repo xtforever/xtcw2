@@ -33,6 +33,7 @@ typedef struct {
     int end_byte;
     double y;
     double height;
+    double depth;
     int vbox_index;
 } RetexLine;
 
@@ -117,6 +118,24 @@ RetexParagraph* retex_layout_styled_paras_compact(Backend *be,
                                                   const RetexParaFormat *fmts,
                                                   int nfmts,
                                                   RetexAlign default_align);
+
+/**
+ * @brief Lay out one blank-line paragraph range (paragraph + trailing blank
+ * lines) with a single paragraph format.
+ *
+ * Used by the chunked RetexDocument.  `fmt` may be NULL for default
+ * formatting.  `default_align` is used for blank lines and when `fmt` is NULL.
+ * `is_last_chunk` suppresses the empty segment a non-final chunk would
+ * otherwise produce after its trailing newline.  Source byte offsets in the
+ * resulting line metadata are relative to `atoms`.
+ */
+RetexParagraph* retex_layout_paragraph(Backend *be, const RAtom *atoms,
+                                       int natoms, double width_pt,
+                                       const char *font_face,
+                                       double font_size_pt,
+                                       const RetexParaFormat *fmt,
+                                       RetexAlign default_align,
+                                       int is_last_chunk);
 
 /**
  * @brief Paragraph model used by the styled layout.
@@ -221,5 +240,69 @@ void retex_paragraph_set_selection(RetexParagraph *para, int start, int end);
  * @brief Convenience function (internally uses layout API).
  */
 double retex_measure_height(Backend *be, const char *text, double width_pt, const char *font_face, double font_size_pt);
+
+/* ------------------------------------------------------------------------
+ * Chunked document layout
+ *
+ * A RetexDocument lays a document out as one chunk per blank-line-separated
+ * paragraph (plus a chunk for leading blank lines).  It reads atoms from the
+ * caller through RetexAtomSource instead of owning a copy, so a piece-table
+ * editor can keep its own storage.  Insert/delete/formatting updates only
+ * re-lay out the affected paragraph(s).
+ * ------------------------------------------------------------------------ */
+
+typedef struct RetexDocument RetexDocument;
+
+typedef struct {
+    void *ctx;
+    int (*length)(void *ctx);
+    /* Copy up to n atoms starting at pos into out; return the count copied. */
+    int (*get)(void *ctx, int pos, int n, RAtom *out);
+} RetexAtomSource;
+
+RetexDocument *retex_doc_create(Backend *be, const RetexAtomSource *src,
+                                double width_pt, const char *font_face,
+                                double font_size_pt, RetexAlign align);
+void retex_doc_free(RetexDocument *doc);
+
+/* Update the backend/style used for subsequent layouts.  Call
+ * retex_doc_set_atoms() afterwards for a full rebuild. */
+void retex_doc_set_backend(RetexDocument *doc, Backend *be);
+void retex_doc_set_style(RetexDocument *doc, double width_pt,
+                         const char *font_face, double font_size_pt,
+                         RetexAlign align);
+
+/* Full (re)layout from the current atom source.  `fmts[i]` applies to the
+ * i-th non-blank paragraph; missing entries use the default format. */
+int retex_doc_set_atoms(RetexDocument *doc, const RetexParaFormat *fmts,
+                        int nfmts);
+
+/* Incremental update after replacing [edit_pos, edit_pos+old_len) with
+ * new_len atoms in the source.  Only affected chunks are re-laid out;
+ * unchanged chunks are reused. */
+int retex_doc_update(RetexDocument *doc, int edit_pos, int old_len, int new_len,
+                     const RetexParaFormat *fmts, int nfmts);
+
+/* Re-lay out the paragraph chunks [p0, p1] (used for paragraph formatting). */
+int retex_doc_relayout_paragraphs(RetexDocument *doc, int p0, int p1,
+                                  const RetexParaFormat *fmts, int nfmts);
+
+int retex_doc_line_count(RetexDocument *doc);
+int retex_doc_get_line(RetexDocument *doc, int index, RetexLine *out);
+int retex_doc_get_caret_pos(RetexDocument *doc, int byte_offset,
+                            double *x, double *y, double *height);
+int retex_doc_get_offset_at(RetexDocument *doc, double x, double y);
+void retex_doc_set_selection(RetexDocument *doc, int start, int end);
+void retex_doc_render_range(RetexDocument *doc, Backend *be,
+                            int first_line, int last_line,
+                            double x, double y,
+                            const RendererColors *colors, int reverse_mode);
+double retex_doc_get_height(RetexDocument *doc);
+double retex_doc_get_width(RetexDocument *doc);
+int retex_doc_paragraph_count(RetexDocument *doc);
+int retex_doc_paragraph_start(RetexDocument *doc, int index);
+
+/* Number of chunks reused by the last retex_doc_update() call (tests). */
+int retex_doc_reuse_count(RetexDocument *doc);
 
 #endif // RETEX_H

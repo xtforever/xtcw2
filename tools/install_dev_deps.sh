@@ -8,11 +8,13 @@
 #   tools/install_dev_deps.sh --pip
 #
 # The script uses sudo when not run as root. It installs the packages needed by
-# `make all`, the tests/ scripts, commander/run_demo_tests.sh and the cookbook
-# smoke tests (Xvfb, screenshot tooling, Python PIL/numpy).
+# `make all` (including commander/db_mysql.so), the mp3player C modules, the
+# tests/ scripts, commander/run_demo_tests.sh and the cookbook smoke tests
+# (Xvfb, screenshot tooling, Python PIL/numpy).
 #
-# Note: experimental/AdmPnl additionally needs libmysqlclient-dev; it is not
-# part of the default build and is not installed here.
+# `make all` builds commander/db_mysql.so, so a mysqlclient-compatible
+# development package is required (default-libmysqlclient-dev provides either
+# libmysqlclient-dev or libmariadb-dev-compat).
 
 set -euo pipefail
 
@@ -58,24 +60,36 @@ PACKAGES=(
     libxpm-dev
     libxext-dev
     libxtst-dev
-    # Cairo backend
+    # Cairo backend / text shaping
     libcairo2-dev
+    libharfbuzz-dev
     # Lua 5.3 + LPeg parser
     liblua5.3-dev
     lua5.3
     lua-lpeg
-    # headless tests / screenshots
+    # commander/db_mysql.so (admpanel)
+    default-libmysqlclient-dev
+    # mp3player DSP engine (optional, app falls back to mpg123)
+    libmpg123-dev
+    libpulse-dev
+    # headless tests / screenshots / X11 access control
     xvfb
     x11-utils
+    x11-xserver-utils
+    xauth
     xdotool
     scrot
     python3
     python3-pil
     python3-numpy
-    # fonts used by the default theme
+    # fonts used by the themes/demos
     fonts-dejavu-core
+    fonts-dejavu-extra
+    fonts-noto-core
     # setarch for the cookbook docker-compose debug profile
     util-linux
+    # X11 tunnel experiments / debugging
+    socat
 )
 
 check_deps() {
@@ -101,6 +115,19 @@ check_deps() {
 
     if command -v dpkg-query >/dev/null 2>&1; then
         for pkg in "${PACKAGES[@]}"; do
+            if [ "$pkg" = "default-libmysqlclient-dev" ]; then
+                status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+                if [ "$status" != "install ok installed" ]; then
+                    # Ubuntu may have libmysqlclient-dev directly; Debian uses
+                    # libmariadb-dev-compat.  Either satisfies the build.
+                    if dpkg-query -W -f='${Status}' libmysqlclient-dev 2>/dev/null \
+                           | grep -q 'install ok installed' || \
+                       dpkg-query -W -f='${Status}' libmariadb-dev-compat 2>/dev/null \
+                           | grep -q 'install ok installed'; then
+                        continue
+                    fi
+                fi
+            fi
             status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
             [ "$status" = "install ok installed" ] || missing+=("package: $pkg")
         done
@@ -138,10 +165,13 @@ Install the equivalent packages with your distribution's package manager:
   build: gcc make pkg-config bison flex swig git gdb
   X11:   libx11-dev libxt-dev libxaw7-dev libxmu-dev libxft-dev
          libfontconfig1-dev libxrender-dev libxpm-dev libxext-dev libxtst-dev
-  Cairo: libcairo2-dev
+  Cairo: libcairo2-dev libharfbuzz-dev
   Lua:   liblua5.3-dev lua5.3 lua-lpeg
-  tests: xvfb x11-utils xdotool scrot python3 python3-pil python3-numpy
-  fonts: fonts-dejavu-core
+  MySQL: default-libmysqlclient-dev (or libmysqlclient-dev/libmariadb-dev-compat)
+  audio: libmpg123-dev libpulse-dev
+  tests: xvfb x11-utils x11-xserver-utils xauth xdotool scrot
+         python3 python3-pil python3-numpy
+  fonts: fonts-dejavu-core fonts-dejavu-extra fonts-noto-core
 MSG
     exit 1
 fi

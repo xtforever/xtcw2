@@ -78,6 +78,11 @@ int rtable_len(const RTable *t);
 /* Copy the atom at pos into *out.  Returns 1 on success, 0 if out of range. */
 int rtable_get(const RTable *t, int pos, RAtom *out);
 
+/* Copy up to n atoms starting at pos into out in one piece-list walk.
+ * Clamps at the document end.  Returns the number copied (0 for n <= 0,
+ * pos out of range, or out == NULL). */
+int rtable_get_range(const RTable *t, int pos, int n, RAtom *out);
+
 /* Allocate a flat copy of all atoms (malloc; caller frees with free()).
  * Sets *n to the count and returns NULL when the document is empty or on OOM. */
 RAtom *rtable_to_array(RTable *t, int *n);

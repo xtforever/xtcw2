@@ -153,6 +153,9 @@ tests/test_*
 !tests/test_*.py
 !tests/test_*.layout
 !tests/test_*.golden
+# benchmark executables (keep bench_*.c sources)
+tests/bench_*
+!tests/bench_*.c
 
 # legacy experimental binaries
 experimental/demo_svg/demo_svg

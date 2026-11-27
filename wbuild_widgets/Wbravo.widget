@@ -51,7 +51,8 @@
 
 @var void *ptable
 @var void *backend_ptr
-@var void *para_ptr
+@ Chunked retex document (one layout chunk per blank-line paragraph).
+@var void *doc_ptr
 @var Pixmap pixmap
 @var GC blit_gc
 @var XftColor xcol[4]
@@ -87,6 +88,10 @@
 @var Atom utf8_atom
 @var int last_width
 @var int last_height
+@ Last pixel width used for retex layout (-1 = not laid out yet).
+@var int layout_width
+@ debug-only redraw counter (used to verify drag coalescing)
+@var int dbg_redraw_count
 @ pending look applied to newly typed characters
 @var RLook look
 @ Per-paragraph formatting: one entry per blank-line separated paragraph.
@@ -114,11 +119,12 @@
 
 @proc initialize
 {
+    WTRACE_METHOD($);
     Display *dpy = XtDisplay($);
 
     $ptable = rtable_create();
     $backend_ptr = NULL;
-    $para_ptr = NULL;
+    $doc_ptr = NULL;
     $pixmap = 0;
     $blit_gc = 0;
     $caret_cp = 0;
@@ -132,6 +138,8 @@
     $last_render_ms = 0;
     $last_width = 0;
     $last_height = 0;
+    $layout_width = -1;
+    $dbg_redraw_count = 0;
 
     $undo_cp = NULL; $undo_anchor = NULL; $undo_n = 0; $undo_cap = 0;
     $redo_cp = NULL; $redo_anchor = NULL; $redo_n = 0; $redo_cap = 0;
@@ -166,6 +174,7 @@
 
 @proc destroy
 {
+    WTRACE_METHOD($);
     if ($expose_timer) {
         XtRemoveTimeOut($expose_timer);
         $expose_timer = 0;
@@ -174,7 +183,7 @@
         m_free($utf8_handle);
         $utf8_handle = 0;
     }
-    if ($para_ptr) { retex_paragraph_free((RetexParagraph*)$para_ptr); $para_ptr = NULL; }
+    if ($doc_ptr) { retex_doc_free((RetexDocument*)$doc_ptr); $doc_ptr = NULL; }
     if ($backend_ptr) {
         Backend *be = (Backend*)$backend_ptr;
         be->destroy(be);
@@ -200,6 +209,7 @@
 
 @proc set_values
 {
+    WTRACE_METHOD($);
     int redraw_flag = 0;
 
     if ($text != $old$text) {
@@ -265,6 +275,7 @@
 
 @proc realize
 {
+    WTRACE_METHOD($);
     XtCreateWindow($, (unsigned int) InputOutput, (Visual *) CopyFromParent,
                    *mask, attributes);
     $dirty = 1;
@@ -274,8 +285,16 @@
 
 @proc resize
 {
+    WTRACE_METHOD($);
+    int wpx;
     $dirty = 1;
-    $layout_dirty = 1;
+    /* A height-only resize does not change line breaking.  Re-laying out the
+     * whole document for it is especially expensive for large files such as
+     * nb.txt and used to trigger one full retex pass per ConfigureNotify. */
+    wpx = (int)$width - ($leftGap + $rightGap);
+    if (wpx < 10) wpx = 10;
+    if (wpx > 4000) wpx = 4000;
+    if (wpx != $layout_width) $layout_dirty = 1;
     $last_expose_ms = now_ms($);
     $render_pending = TRUE;
     schedule_redraw($);
@@ -283,6 +302,7 @@
 
 @proc expose
 {
+    WTRACE_METHOD($);
     $last_expose_ms = now_ms($);
     $render_pending = TRUE;
     schedule_redraw($);
@@ -295,16 +315,27 @@
 
 @proc set_values_almost
 {
-    request->width = reply->width;
-    request->height = reply->height;
-    request->request_mode = CWWidth | CWHeight;
+    WTRACE_METHOD($);
+    /* Accept exactly what the parent proposes.  Forcing CWWidth|CWHeight
+     * here made Xt retry forever when a shell returned XtGeometryAlmost
+     * with an empty reply (e.g. without a window manager). */
+    if (!request || !reply) return;
+    if (reply->request_mode == 0) {
+        request->request_mode = 0;
+        return;
+    }
+    *request = *reply;
     $dirty = 1;
-    $layout_dirty = 1;
+    /* Only a width change affects line breaking; a height-only geometry
+     * negotiation must not schedule a full retex relayout. */
+    if (request->request_mode & CWWidth)
+        $layout_dirty = 1;
 }
 
 @ override the Wheel theme hook: our $xcol[]/blit GC cache the colours
 @proc void colors_changed
 {
+    WTRACE_METHOD($);
     #colors_changed($);
     free_colors($);
     alloc_colors($);
@@ -583,10 +614,12 @@
 }
 
 @ Commit a paragraph-format change.
-@proc void para_commit($)
+@proc void para_commit($, int p0, int p1)
 {
+    if ($doc_ptr)
+        retex_doc_relayout_paragraphs((RetexDocument*)$doc_ptr, p0, p1,
+                                      (RetexParaFormat*)$para_fmt, $para_n);
     $dirty = 1;
-    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -600,7 +633,7 @@
     edit_begin($);
     for (i = p0; i <= p1 && i < $para_n; i++)
         ((RetexParaFormat*)$para_fmt)[i].align = align;
-    para_commit($);
+    para_commit($, p0, p1);
 }
 
 @ field: 1 = left indent, 2 = right indent, 3 = first-line indent.
@@ -620,7 +653,7 @@
         *v += delta;
         if (*v < 0.0) *v = 0.0;
     }
-    para_commit($);
+    para_commit($, p0, p1);
 }
 
 @ field: 1 = left indent, 2 = right indent, 3 = first-line indent.
@@ -641,7 +674,7 @@
         }
         *v = value;
     }
-    para_commit($);
+    para_commit($, p0, p1);
 }
 
 @ Install a paragraph-format snapshot (takes ownership of p).
@@ -666,7 +699,7 @@
         if (where) ((RetexParaFormat*)$para_fmt)[i].space_after = value;
         else ((RetexParaFormat*)$para_fmt)[i].space_before = value;
     }
-    para_commit($);
+    para_commit($, p0, p1);
 }
 
 @ Adopt the look of the character next to the caret so typing continues the run.
@@ -691,8 +724,10 @@
         hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
         edit_begin($);
         rtable_apply_style((RTable*)$ptable, lo, hi - lo, setb, clrb);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, lo, hi - lo, hi - lo,
+                             (RetexParaFormat*)$para_fmt, $para_n);
         $dirty = 1;
-        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -725,8 +760,10 @@
         hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
         edit_begin($);
         rtable_set_face((RTable*)$ptable, lo, hi - lo, face);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, lo, hi - lo, hi - lo,
+                             (RetexParaFormat*)$para_fmt, $para_n);
         $dirty = 1;
-        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -744,8 +781,10 @@
         hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
         edit_begin($);
         rtable_set_features((RTable*)$ptable, lo, hi - lo, features);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, lo, hi - lo, hi - lo,
+                             (RetexParaFormat*)$para_fmt, $para_n);
         $dirty = 1;
-        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -763,8 +802,10 @@
         hi = $caret_cp < $anchor_cp ? $anchor_cp : $caret_cp;
         edit_begin($);
         rtable_set_size((RTable*)$ptable, lo, hi - lo, size);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, lo, hi - lo, hi - lo,
+                             (RetexParaFormat*)$para_fmt, $para_n);
         $dirty = 1;
-        $layout_dirty = 1;
         ensure_visible($);
         redraw($);
         sync_look($);
@@ -775,6 +816,7 @@
 
 @proc void load_text($)
 {
+    WTRACE_METHOD($);
     RLook lk;
     get_look($, &lk);
     $look = lk;
@@ -798,22 +840,23 @@
     RetexLine l;
     /* The renderer subtracts lines[first_line].y, so the hit-test must use
      * the same unnormalised coordinate system even for line 0. */
-    if ($para_ptr &&
-        retex_paragraph_get_line((RetexParagraph*)$para_ptr, $scroll_line, &l))
+    if ($doc_ptr &&
+        retex_doc_get_line((RetexDocument*)$doc_ptr, $scroll_line, &l))
         return l.y;
     return 0.0;
 }
 
 @proc int caret_line($)
 {
+    WTRACE_METHOD($);
     sync_layout($);
     int byte, nl, i;
     RetexLine l;
-    if (!$para_ptr) return 0;
+    if (!$doc_ptr) return 0;
     byte = cp_to_byte($, $caret_cp);
-    nl = retex_paragraph_get_line_count((RetexParagraph*)$para_ptr);
+    nl = retex_doc_line_count((RetexDocument*)$doc_ptr);
     for (i = 0; i < nl; i++) {
-        if (retex_paragraph_get_line((RetexParagraph*)$para_ptr, i, &l) &&
+        if (retex_doc_get_line((RetexDocument*)$doc_ptr, i, &l) &&
             byte <= l.end_byte)
             return i;
     }
@@ -822,37 +865,70 @@
 
 @proc void sync_layout($)
 {
-    if (($dirty || $layout_dirty) && XtIsRealized($) && XtWindow($))
+    WTRACE_METHOD($);
+    /* $dirty only means "needs repaint"; the document itself is already
+     * current.  Rendering here would defeat redraw coalescing during mouse
+     * selection, where every motion event calls sync_layout() first. */
+    if ($layout_dirty && XtIsRealized($) && XtWindow($))
         update_cache($);
+}
+
+@ Atom source callbacks: let retex read the piece table without copying it.
+@proc int atom_source_length(void *ctx)
+{
+    WbravoWidget w = (WbravoWidget)ctx;
+    if (!w || !w->wbravo.ptable) return 0;
+    return rtable_len((RTable*)w->wbravo.ptable);
+}
+
+@proc int atom_source_get(void *ctx, int pos, int n, RAtom *out)
+{
+    WbravoWidget w = (WbravoWidget)ctx;
+    if (!w || !w->wbravo.ptable) return 0;
+    return rtable_get_range((RTable*)w->wbravo.ptable, pos, n, out);
 }
 
 @proc void relayout($)
 {
-    int wpx, natoms;
-    RAtom *atoms;
+    WTRACE_METHOD($);
+    int wpx;
+    RetexAtomSource src;
 
     if (!$backend_ptr) return;
-    if ($para_ptr) {
-        retex_paragraph_free((RetexParagraph*)$para_ptr);
-        $para_ptr = NULL;
-    }
     wpx = (int)$width - ($leftGap + $rightGap);
     if (wpx < 10) wpx = 10;
+    /* Match the 4000px cap used by the backing pixmap.  Laying text out for
+     * a much wider virtual surface wastes memory and can produce dimensions
+     * that do not fit the cached pixmap. */
+    if (wpx > 4000) wpx = 4000;
+    $layout_width = wpx;
     if (!$para_fmt || $para_n < 1) para_init($);
-    atoms = rtable_to_array((RTable*)$ptable, &natoms);
-    $para_ptr = retex_layout_styled_paras((Backend*)$backend_ptr, atoms, natoms,
-                                          converters_px2pt($, wpx), $fontFace, $fontSize,
-                                          $para_fmt, $para_n,
-                                          (RetexAlign)$alignment);
-    free(atoms);
+
+    src.ctx = (void*)$;
+    src.length = atom_source_length;
+    src.get = atom_source_get;
+
+    if (!$doc_ptr) {
+        $doc_ptr = retex_doc_create((Backend*)$backend_ptr, &src,
+                                    converters_px2pt($, wpx), $fontFace, $fontSize,
+                                    (RetexAlign)$alignment);
+    } else {
+        retex_doc_set_backend((RetexDocument*)$doc_ptr, (Backend*)$backend_ptr);
+        retex_doc_set_style((RetexDocument*)$doc_ptr, converters_px2pt($, wpx),
+                            $fontFace, $fontSize, (RetexAlign)$alignment);
+    }
+    if ($doc_ptr)
+        retex_doc_set_atoms((RetexDocument*)$doc_ptr,
+                            (RetexParaFormat*)$para_fmt, $para_n);
 }
 
 @proc void apply_selection($)
 {
+    WTRACE_METHOD($);
     int lo, hi, h, sb, eb;
-    if (!$para_ptr) return;
+    if (!$doc_ptr) return;
     if ($caret_cp == $anchor_cp) {
-        retex_paragraph_set_selection((RetexParagraph*)$para_ptr, -1, -1);
+        retex_doc_set_selection((RetexDocument*)$doc_ptr, 0, 0);
         return;
     }
     lo = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
@@ -861,7 +937,7 @@
     if (!h) return;
     sb = utf8_cp_index_to_byte((char*)m_buf(h), lo);
     eb = utf8_cp_index_to_byte((char*)m_buf(h), hi);
-    retex_paragraph_set_selection((RetexParagraph*)$para_ptr, sb, eb > sb ? eb - 1 : sb);
+    retex_doc_set_selection((RetexDocument*)$doc_ptr, sb, eb);
 }
 
 @proc void draw_caret_in_cache($, Backend *be)
@@ -870,16 +946,16 @@
     double cx, cy, ch, y0 = 0.0;
     RetexLine l0;
 
-    if (!$para_ptr) return;
+    if (!$doc_ptr) return;
     byte = cp_to_byte($, $caret_cp);
-    if (!retex_paragraph_get_caret_pos((RetexParagraph*)$para_ptr, byte, &cx, &cy, &ch))
+    if (!retex_doc_get_caret_pos((RetexDocument*)$doc_ptr, byte, &cx, &cy, &ch))
         return;
 
-    nl = retex_paragraph_get_line_count((RetexParagraph*)$para_ptr);
+    nl = retex_doc_line_count((RetexDocument*)$doc_ptr);
     first = $scroll_line;
     if (first < 0) first = 0;
     if (first >= nl) first = nl > 0 ? nl - 1 : 0;
-    if (retex_paragraph_get_line((RetexParagraph*)$para_ptr, first, &l0))
+    if (retex_doc_get_line((RetexDocument*)$doc_ptr, first, &l0))
         y0 = l0.y;
 
     be->draw_rect(be,
@@ -891,20 +967,21 @@
 
 @proc int last_visible_line($, int first, int nl)
 {
-    int last;
+    int last, vh;
     RetexLine l0, l;
     double y0, limit;
 
-    if (nl <= 0) return 0;
+    if (!$doc_ptr || nl <= 0) return 0;
     if (first < 0) first = 0;
     if (first >= nl) first = nl - 1;
     last = first;
-    if (!retex_paragraph_get_line((RetexParagraph*)$para_ptr, first, &l0))
+    if (!retex_doc_get_line((RetexDocument*)$doc_ptr, first, &l0))
         return first;
     y0 = l0.y;
-    limit = y0 + converters_px2pt($, (double)($height - $topGap - $bottomGap));
+    vh = $height > 4000 ? 4000 : $height;
+    limit = y0 + converters_px2pt($, (double)(vh - $topGap - $bottomGap));
     while (last + 1 < nl) {
-        if (!retex_paragraph_get_line((RetexParagraph*)$para_ptr, last + 1, &l))
+        if (!retex_doc_get_line((RetexDocument*)$doc_ptr, last + 1, &l))
             break;
         if (l.y > limit) break;
         last++;
@@ -914,6 +991,7 @@
 
 @proc void update_cache($)
 {
+    WTRACE_METHOD($);
     int w, h, first, nl;
     RendererColors colors;
     Backend *be;
@@ -937,7 +1015,7 @@
         $last_height = h;
     }
 
-    if ($layout_dirty) {
+    if ($layout_dirty || !$doc_ptr) {
         relayout($);
         $layout_dirty = 0;
     }
@@ -955,18 +1033,18 @@
 
     apply_selection($);
 
-    nl = retex_paragraph_get_line_count((RetexParagraph*)$para_ptr);
+    nl = retex_doc_line_count((RetexDocument*)$doc_ptr);
     first = $scroll_line;
     if (first < 0) first = 0;
     if (first >= nl) first = nl > 0 ? nl - 1 : 0;
     int last = last_visible_line($, first, nl);
 
     if (nl > 0)
-        retex_paragraph_render_range((RetexParagraph*)$para_ptr, be,
-                                     first, last,
-                                     converters_px2pt($, (double)$leftGap),
-                                     converters_px2pt($, (double)$topGap),
-                                     &colors, 0);
+        retex_doc_render_range((RetexDocument*)$doc_ptr, be,
+                               first, last,
+                               converters_px2pt($, (double)$leftGap),
+                               converters_px2pt($, (double)$topGap),
+                               &colors, 0);
 
     draw_caret_in_cache($, be);
     be->flush(be);
@@ -982,6 +1060,12 @@
 
 @proc void schedule_redraw($)
 {
+    WTRACE_METHOD($);
+    if (!XtIsRealized($)) return;
+    /* Selection/caret updates only set $dirty; the timer callback renders
+     * only when render_pending is set.  Do it here so every scheduled redraw
+     * request (resize, expose, set_values, mouse selection) is honoured. */
+    $render_pending = TRUE;
     if ($expose_timer) return;
     int delay = $exposeInterval > 0 ? $exposeInterval : 1;
     $expose_timer = XtAppAddTimeOut(XtWidgetToApplicationContext($), delay,
@@ -991,6 +1075,7 @@
 @proc void redraw_timeout(XtPointer client, XtIntervalId *id)
 {
     Widget self = (Widget)client;
+    WTRACE_METHOD($);
     long long now = now_ms($);
     long long interval = $exposeInterval > 0 ? $exposeInterval : 1;
     long long wait = 0;
@@ -1017,7 +1102,11 @@
 
 @proc void redraw($)
 {
-    if (!XtIsRealized($)) return;
+    WTRACE_METHOD($);
+#ifdef MLS_DEBUG
+    $dbg_redraw_count++;
+#endif
+    if (!XtIsRealized($) || !XtWindow($)) return;
     $last_render_ms = now_ms($);
     if ($dirty || $layout_dirty || !$backend_ptr) update_cache($);
     if ($pixmap) {
@@ -1029,16 +1118,18 @@
 
 @proc void ensure_visible($)
 {
+    WTRACE_METHOD($);
     int cl = caret_line($);
-    int visible;
+    int visible, vh;
     RetexLine l;
     double line_px;
 
-    if (retex_paragraph_get_line((RetexParagraph*)$para_ptr, 0, &l))
+    if (retex_doc_get_line((RetexDocument*)$doc_ptr, 0, &l))
         line_px = converters_pt2px($, l.height);
     else
         line_px = 1.0;
-    visible = (int)(((double)$height - $topGap - $bottomGap) / (line_px > 1.0 ? line_px : 1.0));
+    vh = $height > 4000 ? 4000 : $height;
+    visible = (int)(((double)vh - $topGap - $bottomGap) / (line_px > 1.0 ? line_px : 1.0));
     if (visible < 1) visible = 1;
 
     if (cl < $scroll_line) $scroll_line = cl;
@@ -1049,6 +1140,7 @@
 
 @proc void set_caret_cp($, int cp, Bool extend)
 {
+    WTRACE_METHOD($);
     int len = doc_len($);
     if (cp < 0) cp = 0;
     if (cp > len) cp = len;
@@ -1060,6 +1152,7 @@
 
 @proc void set_caret_from_byte($, int byte, Bool extend)
 {
+    WTRACE_METHOD($);
     set_caret_cp($, byte_to_cp($, byte), extend);
 }
 
@@ -1158,8 +1251,11 @@
 
 @proc void insert_cps($, uint32_t *cps, int n)
 {
-    int pos;
+    int pos, del_len = 0;
     if (n <= 0 || !$ptable) return;
+    if ($caret_cp != $anchor_cp)
+        del_len = ($caret_cp < $anchor_cp ? $anchor_cp : $caret_cp) -
+                  ($caret_cp < $anchor_cp ? $caret_cp : $anchor_cp);
     edit_begin($);
     delete_selection_only($);
     pos = $caret_cp;
@@ -1168,8 +1264,10 @@
     $caret_cp += n;
     $anchor_cp = $caret_cp;
     para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
+    if ($doc_ptr)
+        retex_doc_update((RetexDocument*)$doc_ptr, pos, del_len, n,
+                         (RetexParaFormat*)$para_fmt, $para_n);
     $dirty = 1;
-    $layout_dirty = 1;
     ensure_visible($);
 }
 
@@ -1188,23 +1286,38 @@
 
 @proc void move_vertical($, int delta)
 {
-    int byte, line, nl, nbyte;
+    int byte, line, nl, nbyte, tline;
     double cx, cy, ch;
-    RetexLine target;
+    RetexLine target, probe;
 
-    if (!$para_ptr) return;
+    if (!$doc_ptr || delta == 0) return;
     line = caret_line($);
-    nl = retex_paragraph_get_line_count((RetexParagraph*)$para_ptr);
-    line += delta;
-    if (line < 0) line = 0;
-    if (line >= nl) line = nl - 1;
-    if (!retex_paragraph_get_line((RetexParagraph*)$para_ptr, line, &target)) return;
+    nl = retex_doc_line_count((RetexDocument*)$doc_ptr);
+    tline = line + delta;
+
+    /* Blank separator lines have no source bytes.  Skip them in the
+     * direction of movement so Up/Down crosses paragraph boundaries and
+     * lands on the nearest real text line instead of jumping to the top. */
+    while (tline >= 0 && tline < nl) {
+        if (retex_doc_get_line((RetexDocument*)$doc_ptr, tline, &probe) &&
+            probe.start_byte >= 0 && probe.end_byte >= 0)
+            break;
+        tline += delta;
+    }
+    if (tline < 0) tline = 0;
+    if (tline >= nl) tline = nl - 1;
+    if (tline == line) return;
+    if (!retex_doc_get_line((RetexDocument*)$doc_ptr, tline, &target))
+        return;
+    if (target.start_byte < 0 || target.end_byte < 0)
+        return;
 
     byte = cp_to_byte($, $caret_cp);
-    if (!retex_paragraph_get_caret_pos((RetexParagraph*)$para_ptr, byte, &cx, &cy, &ch))
+    if (!retex_doc_get_caret_pos((RetexDocument*)$doc_ptr, byte, &cx, &cy, &ch))
         return;
-    nbyte = retex_paragraph_get_offset_at((RetexParagraph*)$para_ptr,
-                                          cx, target.y + target.height / 2.0);
+    nbyte = retex_doc_get_offset_at((RetexDocument*)$doc_ptr,
+                                    cx, target.y + target.height / 2.0);
+    if (nbyte < 0) nbyte = target.start_byte;
     set_caret_from_byte($, nbyte, False);
 }
 
@@ -1971,12 +2084,17 @@ fail:
 
 @proc delete_backward
 {
-    int pos;
+    int pos, del_len = 1;
     if ($caret_cp != $anchor_cp) {
+        del_len = ($caret_cp < $anchor_cp ? $anchor_cp : $caret_cp) -
+                  ($caret_cp < $anchor_cp ? $caret_cp : $anchor_cp);
         pos = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
         edit_begin($);
         delete_selection_only($);
         para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, pos, del_len, 0,
+                             (RetexParaFormat*)$para_fmt, $para_n);
     } else if ($caret_cp > 0) {
         edit_begin($);
         pos = $caret_cp - 1;
@@ -1985,30 +2103,39 @@ fail:
         $caret_cp--;
         $anchor_cp = $caret_cp;
         para_resync($, pos, -1);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, pos, 1, 0,
+                             (RetexParaFormat*)$para_fmt, $para_n);
     }
     $dirty = 1;
-    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
 
 @proc delete_forward
 {
-    int pos;
+    int pos, del_len = 1;
     if ($caret_cp != $anchor_cp) {
+        del_len = ($caret_cp < $anchor_cp ? $anchor_cp : $caret_cp) -
+                  ($caret_cp < $anchor_cp ? $caret_cp : $anchor_cp);
         pos = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
         edit_begin($);
         delete_selection_only($);
         para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, pos, del_len, 0,
+                             (RetexParaFormat*)$para_fmt, $para_n);
     } else if ($caret_cp < doc_len($)) {
         edit_begin($);
         pos = $caret_cp;
         rtable_delete((RTable*)$ptable, pos, 1);
         invalidate_utf8($);
         para_resync($, pos, -1);
+        if ($doc_ptr)
+            retex_doc_update((RetexDocument*)$doc_ptr, pos, 1, 0,
+                             (RetexParaFormat*)$para_fmt, $para_n);
     }
     $dirty = 1;
-    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -2041,7 +2168,7 @@ fail:
 {
     int line = caret_line($);
     RetexLine l;
-    if (retex_paragraph_get_line((RetexParagraph*)$para_ptr, line, &l))
+    if (retex_doc_get_line((RetexDocument*)$doc_ptr, line, &l))
         set_caret_from_byte($, l.start_byte, False);
     redraw($);
 }
@@ -2050,7 +2177,7 @@ fail:
 {
     int line = caret_line($);
     RetexLine l;
-    if (retex_paragraph_get_line((RetexParagraph*)$para_ptr, line, &l))
+    if (retex_doc_get_line((RetexDocument*)$doc_ptr, line, &l))
         set_caret_from_byte($, l.end_byte, False);
     redraw($);
 }
@@ -2067,7 +2194,7 @@ fail:
 @proc page_down
 {
     sync_layout($);
-    int nl = retex_paragraph_get_line_count((RetexParagraph*)$para_ptr);
+    int nl = retex_doc_line_count((RetexDocument*)$doc_ptr);
     $scroll_line += 10;
     if ($scroll_line > nl - 1) $scroll_line = nl > 0 ? nl - 1 : 0;
     $dirty = 1;
@@ -2076,6 +2203,7 @@ fail:
 
 @proc set_cursor
 {
+    WTRACE_METHOD($);
     sync_layout($);
     int mx = event->xbutton.x - $leftGap;
     int my = event->xbutton.y - $topGap;
@@ -2083,15 +2211,19 @@ fail:
     double ypt = converters_px2pt($, (double)my) + scroll_offset_pt($);
     int byte;
 
-    if (!$para_ptr) return;
-    byte = retex_paragraph_get_offset_at((RetexParagraph*)$para_ptr, xpt, ypt);
+    if (!$doc_ptr) return;
+    byte = retex_doc_get_offset_at((RetexDocument*)$doc_ptr, xpt, ypt);
     set_caret_from_byte($, byte, False);
     $dirty = 1;
-    redraw($);
+    /* Coalesce click/drag redraws: rendering the visible page for every
+     * ButtonMotion event made large selections (nb.txt at 2000x1000) take
+     * seconds. */
+    schedule_redraw($);
 }
 
 @proc extend_selection
 {
+    WTRACE_METHOD($);
     sync_layout($);
     int mx = event->xbutton.x - $leftGap;
     int my = event->xbutton.y - $topGap;
@@ -2099,11 +2231,11 @@ fail:
     double ypt = converters_px2pt($, (double)my) + scroll_offset_pt($);
     int byte;
 
-    if (!$para_ptr) return;
-    byte = retex_paragraph_get_offset_at((RetexParagraph*)$para_ptr, xpt, ypt);
+    if (!$doc_ptr) return;
+    byte = retex_doc_get_offset_at((RetexDocument*)$doc_ptr, xpt, ypt);
     set_caret_from_byte($, byte, True);
     $dirty = 1;
-    redraw($);
+    schedule_redraw($);
 }
 
 @proc focus_in
@@ -2174,16 +2306,19 @@ fail:
 
 @proc cut_selection
 {
-    int pos;
+    int pos, del_len;
     if ($caret_cp == $anchor_cp) return;
     fill_selection_text($);
     XtOwnSelection($, XA_PRIMARY, CurrentTime, ConvertSelection, LoseSelection, NULL);
     pos = $caret_cp < $anchor_cp ? $caret_cp : $anchor_cp;
+    del_len = ($caret_cp < $anchor_cp ? $anchor_cp : $caret_cp) - pos;
     edit_begin($);
     delete_selection_only($);
     para_resync($, pos, rtable_len((RTable*)$ptable) - $edit_old_len);
+    if ($doc_ptr)
+        retex_doc_update((RetexDocument*)$doc_ptr, pos, del_len, 0,
+                         (RetexParaFormat*)$para_fmt, $para_n);
     $dirty = 1;
-    $layout_dirty = 1;
     ensure_visible($);
     redraw($);
 }
@@ -2218,3 +2353,4 @@ fail:
 @incl "rtable.h"
 @incl "utf8.h"
 @incl "utf32.h"
+@incl "widget_trace.h"

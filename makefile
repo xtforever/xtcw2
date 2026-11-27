@@ -42,7 +42,7 @@ export MODE_STAMP
 export CFLAGS
 export LDFLAGS += -L$(libdir) -Wl,-rpath,$(libdir) $(shell pkg-config --libs cairo cairo-xlib) $(TEXT_LIBS) -lXaw -lXmu -lXft -lXrender -lXpm -lXext -lX11 -lXt -lm
 
-.PHONY: all nanosvg plainc_headers wcl core retex widgets commander tests clean distclean run_tests build_tools libxtcw utf8 utf32 FORCE
+.PHONY: all nanosvg plainc_headers wcl core retex widgets commander tests clean distclean run_tests bench build_tools libxtcw utf8 utf32 FORCE
 
 # Updated only when debug_enable changes.  Archives and linked binaries depend
 # on it so a mode switch relinks them against the freshly selected objects.
@@ -125,6 +125,7 @@ libxtcw: $(MODE_STAMP) core widgets retex
 	cp -p wbuild_widgets/markdown.h build/source/ 2>/dev/null || true
 	cp -p wbuild_widgets/tooltip.c build/source/ 2>/dev/null || true
 	cp -p wbuild_widgets/tooltip.h build/source/ 2>/dev/null || true
+	cp -p wbuild_widgets/widget_trace.h build/source/ 2>/dev/null || true
 	cp -p wbuild_widgets/gridbox_core.c build/source/ 2>/dev/null || true
 	# focus-group.c references Wheel symbols, so it belongs in libxtcw (not libutils).
 	cp -p utils/focus-group.c utils/focus-group.h build/source/ 2>/dev/null || true
@@ -140,6 +141,9 @@ commander: $(MODE_STAMP) libxtcw retex
 
 tests: $(MODE_STAMP) libxtcw retex
 	$(MAKE) -C tests
+
+bench: $(MODE_STAMP) libxtcw retex
+	$(MAKE) -C tests bench_wbravo bench_retex_layout
 
 run_tests: tests
 	./tests/run_all_tests.sh

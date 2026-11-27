@@ -178,6 +178,7 @@ static void retrace_line_metadata(RetexParagraph *para) {
             meta[n].end_byte = found ? end : -1;
             meta[n].y = cur;
             meta[n].height = TO_DOUBLE(cn->height + cn->depth);
+            meta[n].depth = TO_DOUBLE(cn->depth);
             meta[n].vbox_index = p;
             n++;
         }
@@ -664,30 +665,58 @@ static void append_fallback_run(int wnodes, const char *utf8, int len,
     }
 }
 
-/* A discretionary hyphen: the hyphen glyph list is only appended to the line
- * when Knuth-Plass actually breaks at this penalty. */
+/* A discretionary hyphen: the hyphen glyph is stored inline on the penalty
+ * node and only materialised when Knuth-Plass actually breaks there.  The
+ * old representation allocated two MLS arrays (one 1-element list plus the
+ * hyphen HBox child list) for every possible hyphenation point. */
 static void append_hyphen_penalty(int para_nodes, Backend *be,
                                   const char *face, int face_handle, int style,
                                   double size, int reverse_mode,
                                   int features_handle)
 {
-    int hnodes = m_create(2, sizeof(Node));
-    Scaled hw = 0;
-    Node hbox;
-    int list;
+    Scaled hw = 0, hh = 0, hd = 0;
+    ShapedCluster *shaped = NULL;
+    ShapingFont *sf = shaping_font_get(face, style, size);
 
-    if (!append_shaped_run(hnodes, "-", 1, 0, face, face_handle, style,
-                           size, reverse_mode, features_handle, &hw)) {
-        CharMetricsScaled m = internal_measure_char(be, '-', FROM_DOUBLE(size),
-                                                    style, face);
-        node_create_char(hnodes, '-', m.width, m.height, m.depth,
-                         (float)size, style, face_handle, reverse_mode);
-        hw = m.width;
+    if (sf) {
+        const char *features = features_handle > 0 ? m_str(features_handle)
+                                                   : NULL;
+        int nclusters = 0;
+        ShapedCluster *clusters = shaping_shape_text_ex(sf, "-", 1, 0,
+                                                        features, &nclusters);
+        if (clusters && nclusters == 1) {
+            shaped = (ShapedCluster *)malloc(sizeof(*shaped));
+            if (shaped) {
+                *shaped = clusters[0];
+                clusters[0].glyphs = NULL;
+                hw = FROM_DOUBLE(shaped->width);
+                hh = FROM_DOUBLE(shaped->height);
+                hd = FROM_DOUBLE(shaped->depth);
+            }
+        }
+        if (clusters)
+            shaping_clusters_free(clusters, nclusters);
     }
-    hbox = node_pack_hbox(hnodes, 0);
-    list = m_create(1, sizeof(Node));
-    m_put(list, &hbox);
-    node_create_penalty(para_nodes, 200, hbox.width, list, reverse_mode);
+
+    if (!shaped) {
+        CharMetricsScaled m = internal_measure_char(be, '-',
+                                FROM_DOUBLE(size), style, face);
+        hw = m.width;
+        hh = m.height;
+        hd = m.depth;
+    }
+
+    node_create_penalty(para_nodes, 200, hw, 0, reverse_mode);
+    {
+        Node *pn = (Node *)mls(para_nodes, m_len(para_nodes) - 1);
+        pn->height = hh;
+        pn->depth = hd;
+        pn->font_size = (float)size;
+        pn->font_style = style;
+        pn->font_face_handle = face_handle;
+        pn->shaped = shaped;
+        pn->byte_len = 1; /* inline hyphen marker */
+    }
 }
 
 /* Put a word box into the paragraph, splitting it at cluster boundaries when
@@ -1054,7 +1083,8 @@ static RetexParagraph* styled_layout_impl(Backend *be, const RAtom *atoms,
                                           double font_size_pt,
                                           const RetexParaFormat *fmts, int nfmts,
                                           RetexAlign default_align,
-                                          int compact_blank) {
+                                          int compact_blank,
+                                          int suppress_final_empty) {
     const char *face;
     int face_handle;
     Scaled target;
@@ -1101,6 +1131,12 @@ static RetexParagraph* styled_layout_impl(Backend *be, const RAtom *atoms,
             int blank;
             RetexParaFormat pf;
             double l0, l1, right_margin;
+
+            /* A chunk that ends at a paragraph boundary leaves an empty
+             * segment after its trailing newline; the next chunk owns that
+             * line, so do not render it twice. */
+            if (suppress_final_empty && natoms > 0 && i >= natoms)
+                break;
 
             while (j < natoms &&
                    !(atoms[j].kind == RATOM_CHAR && atoms[j].cp == '\n'))
@@ -1340,7 +1376,7 @@ RetexParagraph* retex_layout_styled(Backend *be, const RAtom *atoms, int natoms,
     f.space_before = 0.0;
     f.space_after = 0.0;
     return styled_layout_impl(be, atoms, natoms, width_pt, font_face,
-                              font_size_pt, &f, 1, align, 0);
+                              font_size_pt, &f, 1, align, 0, 0);
 }
 
 RetexParagraph* retex_layout_styled_paras(Backend *be, const RAtom *atoms,
@@ -1350,7 +1386,7 @@ RetexParagraph* retex_layout_styled_paras(Backend *be, const RAtom *atoms,
                                           const RetexParaFormat *fmts, int nfmts,
                                           RetexAlign default_align) {
     return styled_layout_impl(be, atoms, natoms, width_pt, font_face,
-                              font_size_pt, fmts, nfmts, default_align, 0);
+                              font_size_pt, fmts, nfmts, default_align, 0, 0);
 }
 
 RetexParagraph* retex_layout_styled_paras_compact(Backend *be, const RAtom *atoms,
@@ -1361,7 +1397,19 @@ RetexParagraph* retex_layout_styled_paras_compact(Backend *be, const RAtom *atom
                                                   int nfmts,
                                                   RetexAlign default_align) {
     return styled_layout_impl(be, atoms, natoms, width_pt, font_face,
-                              font_size_pt, fmts, nfmts, default_align, 1);
+                              font_size_pt, fmts, nfmts, default_align, 1, 0);
+}
+
+RetexParagraph* retex_layout_paragraph(Backend *be, const RAtom *atoms,
+                                       int natoms, double width_pt,
+                                       const char *font_face,
+                                       double font_size_pt,
+                                       const RetexParaFormat *fmt,
+                                       RetexAlign default_align,
+                                       int is_last_chunk) {
+    return styled_layout_impl(be, atoms, natoms, width_pt, font_face,
+                              font_size_pt, fmt, fmt ? 1 : 0,
+                              default_align, 0, !is_last_chunk);
 }
 
 
