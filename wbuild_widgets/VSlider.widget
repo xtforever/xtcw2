@@ -107,6 +107,9 @@ var compress_motion = True
       XSetWindowBackground(XtDisplay($), XtWindow($), $background_pixel);
       XClearWindow(XtDisplay($), XtWindow($));
       draw_slider($);
+      /* draw_slider() has already refreshed the full window; returning
+       * redraw would make Xt clear/expose it a second time. */
+      return 0;
   }
   return redraw;
 }

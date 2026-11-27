@@ -105,6 +105,9 @@ visibility changed; returns True to request a redraw.
         if (XtIsRealized($)) {
             reshape_widget($);
             redraw($);
+            /* redraw() installs the pixmap as background and blits it;
+             * returning True would clear the window and expose again. */
+            return False;
         }
         return True;
     }

@@ -123,7 +123,12 @@
     if ($hasFocus != $old$hasFocus) redraw = 1;
     if ($autoHeight != $old$autoHeight) redraw = 1;
     if ($background_pixel != $old$background_pixel) redraw = 1;
-    if (redraw) draw_tree($);
+    if (redraw) {
+        draw_tree($);
+        /* draw_tree() fills the full window; do not let Xt XClearArea() and
+         * generate a second expose. */
+        if (XtIsRealized($)) return 0;
+    }
     return redraw;
 }
 

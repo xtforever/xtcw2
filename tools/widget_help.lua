@@ -546,6 +546,124 @@ local function home()
     navigate("index")
 end
 
+-- ------------------------------------------------------- open in editor ----
+
+local function shell_quote(s)
+    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function command_exists(name)
+    local p = io.popen("command -v " .. shell_quote(name) .. " 2>/dev/null")
+    if not p then return false end
+    local path = p:read("*l")
+    p:close()
+    return path ~= nil and path ~= ""
+end
+
+-- GUI editors are preferred because the launched process must survive after
+-- widget_help exits.  WIDGET_HELP_EDITOR overrides the list; its value is used
+-- as a command prefix and the file (or file:line) is appended.
+local EDITORS = {
+    { cmd = "code",          goto_line = true  },
+    { cmd = "codium",        goto_line = true  },
+    { cmd = "code-insiders", goto_line = true  },
+    { cmd = "subl",          goto_line = true  },
+    { cmd = "kate",          goto_line = false },
+    { cmd = "gedit",         goto_line = false },
+    { cmd = "xed",           goto_line = false },
+    { cmd = "pluma",         goto_line = false },
+    { cmd = "geany",         goto_line = false },
+    { cmd = "mousepad",      goto_line = false },
+    { cmd = "emacs",         goto_line = false },
+    { cmd = "xdg-open",      goto_line = false },
+}
+
+local function editor_args(editor, file, line)
+    local target = file
+    if editor.goto_line then
+        target = file .. ":" .. tostring(line)
+        if editor.cmd == "code" or editor.cmd == "codium" or
+           editor.cmd == "code-insiders" then
+            return "--goto " .. shell_quote(target)
+        end
+        return shell_quote(target)
+    end
+    if editor.cmd == "kate" or editor.cmd == "geany" then
+        return "--line " .. tostring(line) .. " " .. shell_quote(file)
+    end
+    if editor.cmd == "gedit" or editor.cmd == "xed" or
+       editor.cmd == "pluma" or editor.cmd == "emacs" then
+        return "+" .. tostring(line) .. " " .. shell_quote(file)
+    end
+    return shell_quote(file)
+end
+
+local function resolve_editor()
+    local override = os.getenv("WIDGET_HELP_EDITOR")
+    if override and override ~= "" then
+        return { cmd = override, goto_line = true, override = true }
+    end
+    for _, e in ipairs(EDITORS) do
+        if command_exists(e.cmd) then return e end
+    end
+end
+
+local function find_source_file(file)
+    if not file or file == "" then return nil end
+    for _, path in ipairs({ WIDGETDIR .. "/" .. file, ROOT .. "/" .. file, file }) do
+        local f = io.open(path, "r")
+        if f then f:close(); return path end
+    end
+end
+
+local function current_source()
+    local entry = history[hist_pos]
+    local anchor = entry and entry.anchor or "index"
+    if not anchor or anchor == "" or anchor == "index" then
+        return ROOT .. "/tools/widget_help.lua", 1
+    end
+    local a = anchors[anchor]
+    if not a then return nil end
+    local d = a.doc
+    if a.kind == "method" or a.kind == "utility" or a.kind == "action" then
+        local src, file = source_for(d, a.item, a.kind)
+        if src then
+            local path = find_source_file(file)
+            if path then return path, src.line or 1 end
+        end
+    end
+    local path = find_source_file(d.hdf and d.hdf.file)
+    if path then return path, 1 end
+end
+
+local function open_source()
+    local file, line = current_source()
+    if not file then
+        gui.set("status", "label", "No source available for this view")
+        return
+    end
+    local editor = resolve_editor()
+    if not editor then
+        gui.set("status", "label", "No editor found (set WIDGET_HELP_EDITOR)")
+        return
+    end
+    local cmd = editor.cmd .. " " .. editor_args(editor, file, line)
+    -- xtcw_spawn forks into its own process group, so the editor keeps running
+    -- after widget_help exits.  The fallback is a detached shell.
+    local spawn = rawget(_G, "xtcw_spawn")
+    if spawn then
+        local pid, err = spawn(cmd .. " >/dev/null 2>&1", ROOT, false)
+        if not pid then
+            gui.set("status", "label", "Cannot launch editor: " .. tostring(err))
+            return
+        end
+    else
+        os.execute("setsid sh -c " .. shell_quote(cmd) .. " >/dev/null 2>&1 &")
+    end
+    gui.set("status", "label", string.format("Opened %s:%d in %s",
+                                            file, line, editor.cmd))
+end
+
 local function widget_row(d)
     return string.format("%s\t%d", d.name, #d.resources)
 end
@@ -592,6 +710,7 @@ function on_home() home() end
 function on_back() back() end
 function on_forward() forward() end
 function on_overview() home() end
+function on_view_source() open_source() end
 
 for _, d in ipairs(docs) do filtered[#filtered + 1] = d end
 
@@ -600,46 +719,57 @@ local ui = [[
   (grid :id "main" :weightx 1 :weighty 1 :defaultDistance 8
     (label :id "title" :label "XTCW Widget Reference"
            :gridx 0 :gridy 0 :gridWidth 4 :weightx 1 :weighty 0 :fill 3
-           :fontSize 18)
+           :alignment "center" :fontSize 18)
     (label :id "search_lbl" :label "Search:"
            :gridx 0 :gridy 1 :weightx 0 :weighty 0 :fill 3)
     (WLineEdit :id "search" :label "" :placeholder "Filter widgets by name or description..."
-               :gridx 1 :gridy 1 :gridWidth 2 :weightx 1 :weighty 0 :fill 3
+               :gridx 1 :gridy 1 :gridWidth 3 :weightx 1 :weighty 0 :fill 3
                :showClear TRUE
                :changed "LUA(on_search_changed)"
                :callback "LUA(on_search_changed)")
-    (Wbutton :id "home" :label "Home"
-             :gridx 3 :gridy 1 :weightx 0 :weighty 0 :fill 3
-             :callback "LUA(on_home)")
-    (Wbutton :id "back" :label "Back"
-             :gridx 0 :gridy 2 :weightx 0 :weighty 0 :fill 3
-             :callback "LUA(on_back)")
-    (Wbutton :id "forward" :label "Forward"
-             :gridx 1 :gridy 2 :weightx 0 :weighty 0 :fill 3
-             :callback "LUA(on_forward)")
-    (Wbutton :id "overview" :label "Overview"
-             :gridx 2 :gridy 2 :weightx 0 :weighty 0 :fill 3
-             :callback "LUA(on_overview)")
-    (label :id "status" :label "Loading widget reference..."
-           :gridx 3 :gridy 2 :weightx 1 :weighty 0 :fill 3)
-    (WListView :id "list"
-               :gridx 0 :gridy 3 :width 300 :weightx 0 :weighty 1 :fill 3
-               :columnCount 2
-               :columnTitles "Widget\tRes"
-               :columnWidths "0,64"
-               :columnAligns "0,2"
-               :columnKinds "0,0"
-               :showHeader 1 :gridLines 1 :alternateRows 1
-               :visibleRows 22
-               :on-row-activated "LUA(on_select)"
-               :on-activate "LUA(on_select)")
-    (Wmarkdown :id "viewer"
-               :gridx 1 :gridy 3 :gridWidth 3 :weightx 1 :weighty 1 :fill 3
-               :fontSize 10 :alignment 0
-               :linkActivated "LUA(on_link)"
-               :backRequested "LUA(on_back)"
-               :forwardRequested "LUA(on_forward)"
-               :text "Loading...")
+    (grid :id "toolbar" :gridx 0 :gridy 2 :gridWidth 4 :weightx 1 :weighty 0 :fill 3
+      (WTransportButton :id "home" :icon "home" :label ""
+               :width 48 :height 44 :iconSize 22 :cornerRadius 10
+               :gridx 0 :gridy 0 :weightx 0 :weighty 0 :fill 3
+               :callback "LUA(on_home)")
+      (WTransportButton :id "back" :icon "back" :label ""
+               :width 48 :height 44 :iconSize 22 :cornerRadius 10
+               :gridx 1 :gridy 0 :weightx 0 :weighty 0 :fill 3
+               :callback "LUA(on_back)")
+      (WTransportButton :id "forward" :icon "forward" :label ""
+               :width 48 :height 44 :iconSize 22 :cornerRadius 10
+               :gridx 2 :gridy 0 :weightx 0 :weighty 0 :fill 3
+               :callback "LUA(on_forward)")
+      (WTransportButton :id "overview" :icon "overview" :label ""
+               :width 48 :height 44 :iconSize 22 :cornerRadius 10
+               :gridx 3 :gridy 0 :weightx 0 :weighty 0 :fill 3
+               :callback "LUA(on_overview)")
+      (WTransportButton :id "source" :icon "source" :label ""
+               :width 48 :height 44 :iconSize 22 :cornerRadius 10
+               :tooltip "Open current source in editor"
+               :gridx 4 :gridy 0 :weightx 0 :weighty 0 :fill 3
+               :callback "LUA(on_view_source)")
+      (label :id "status" :label "Loading widget reference..."
+             :gridx 5 :gridy 0 :weightx 1 :weighty 0 :fill 3))
+    (splitter :id "split" :orientation "vertical" :fraction 0.30
+              :dividerWidth 6 :background "#2a2622"
+              :gridx 0 :gridy 3 :gridWidth 4 :weightx 1 :weighty 1 :fill 3
+      (WListView :id "list"
+                 :columnCount 2
+                 :columnTitles "Widget\tRes"
+                 :columnWidths "0,64"
+                 :columnAligns "0,2"
+                 :columnKinds "0,0"
+                 :showHeader 1 :gridLines 1 :alternateRows 1
+                 :visibleRows 22
+                 :on-row-activated "LUA(on_select)"
+                 :on-activate "LUA(on_select)")
+      (Wmarkdown :id "viewer"
+                 :fontSize 10 :alignment 0
+                 :linkActivated "LUA(on_link)"
+                 :backRequested "LUA(on_back)"
+                 :forwardRequested "LUA(on_forward)"
+                 :text "Loading..."))
   ))
 ]]
 

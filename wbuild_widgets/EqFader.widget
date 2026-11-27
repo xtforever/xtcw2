@@ -16,7 +16,7 @@
 @var int tickStep = 300
 @ show dB labels (True) or raw integer values (False)
 @var Boolean showDb = True
-@ draw small tick marks next to the groove
+@ draw small tick marks on the left side of the groove
 @var Boolean showTicks = True
 @ hide the labels/ticks at minValue and maxValue
 @var Boolean hideEndLabels = False
@@ -35,9 +35,14 @@
 
 @PRIVATE
 @var String label_mem
+@ backing pixmap: background + track + ticks + labels (the static frame)
 @var Pixmap pixmap
 @var cairo_surface_t *surface
 @var XftDraw *draw
+@ per-value frame: copy of |pixmap| plus fill and thumb
+@var Pixmap frame_pixmap
+@var cairo_surface_t *frame_surface
+@var Boolean base_dirty
 @var GC gc_copy
 @var GC gc_bg
 @var XftColor col[3]
@@ -74,6 +79,9 @@ clamp |value| to the configured dB range.
     $pixmap = 0;
     $surface = NULL;
     $draw = NULL;
+    $frame_pixmap = 0;
+    $frame_surface = NULL;
+    $base_dirty = True;
     $dragging = False;
     $pref_w = 64;
     $pref_h = 240;
@@ -131,18 +139,21 @@ changed.
 @proc set_values
 {
     Boolean do_redraw = False;
+    Boolean base_changed = False;
 
     if ($label != $old$label) {
         XtFree($old$label_mem);
         if ($label == 0) $label = "";
         $label = $label_mem = XtNewString($label);
         do_redraw = True;
+        base_changed = True;
     }
 
-    if ($scaleFont != $old$scaleFont) {
-        /* The XftFont converter caches by display and owns the font, so do
-         * not close the old pointer here (see converters-xft.c). */
+    if ($scaleFont != $old$scaleFont || $xftFont != $old$xftFont) {
+        /* The XftFont converter caches by display and owns the fonts, so do
+         * not close the old pointers here (see converters-xft.c). */
         do_redraw = True;
+        base_changed = True;
     }
 
     if ($value != $old$value || $minValue != $old$minValue ||
@@ -158,12 +169,41 @@ changed.
         if ($value < $minValue) $value = $minValue;
         if ($value > $maxValue) $value = $maxValue;
         do_redraw = True;
+
+        /* |value| only changes fill/thumb; everything else here also changes
+         * the cached static frame (track, ticks, labels). */
+        if ($minValue != $old$minValue || $maxValue != $old$maxValue ||
+            $tickStep != $old$tickStep || $showDb != $old$showDb ||
+            $showTicks != $old$showTicks ||
+            $hideEndLabels != $old$hideEndLabels ||
+            $labelOnTop != $old$labelOnTop ||
+            $transparent != $old$transparent)
+            base_changed = True;
     }
 
-    if ($tickColor != $old$tickColor || $labelColor != $old$labelColor ||
-        $thumbColor != $old$thumbColor) {
+    if ($trackColor != $old$trackColor ||
+        $fillLow != $old$fillLow || $fillMid != $old$fillMid ||
+        $fillHigh != $old$fillHigh ||
+        $thumbColor != $old$thumbColor || $thumbBorder != $old$thumbBorder ||
+        $tickColor != $old$tickColor || $labelColor != $old$labelColor) {
         col_set($);
         do_redraw = True;
+
+        if ($trackColor != $old$trackColor ||
+            $tickColor != $old$tickColor || $labelColor != $old$labelColor)
+            base_changed = True;
+    }
+
+    if (base_changed) $base_dirty = True;
+
+    /* We render the complete widget ourselves.  Returning True would make
+     * Xt call XClearArea(..., exposures=True) before expose(); with
+     * backgroundPixmap = ParentRelative the server would first fill the
+     * widget area with the parent background and only then repaint it.
+     * Render directly and return False when there is a window to update. */
+    if (do_redraw && XtIsRealized($)) {
+        redraw($);
+        return False;
     }
 
     return do_redraw;
@@ -247,6 +287,7 @@ them from the theme foreground to stay readable on dark themes.
     values.foreground = $background_pixel;
     $gc_bg = XtGetGC($, GCForeground, &values);
 
+    $base_dirty = True;
     if (XtIsRealized($)) redraw($);
 }
 
@@ -344,24 +385,25 @@ clicked position.
 
 @UTILITIES
 
-@ height needed by the frequency label at the bottom
+@ pixel height of the frequency label (0 when there is none)
 @proc int fader_label_h($)
 {
     int w, h;
     if (!$label || !$label[0]) return 0;
     xft_calc_string_size($, $xftFont, $label, &w, &h);
-    return h + 4;
+    return h;
 }
 
 @ y of the top of the track, below the optional top label.
 
 @proc int fader_track_top($)
 {
-    if ($labelOnTop) return fader_label_h($) + 14;
+    if ($labelOnTop) return fader_label_h($) + 18;
     return 14;
 }
 
-@ y of the bottom of the track, above the optional bottom label.
+@ y of the bottom of the track, above the optional bottom label.  The label
+gets a full band with an 8 px gap to the track and 8 px of bottom padding.
 
 @proc int fader_track_bottom($)
 {
@@ -370,7 +412,8 @@ clicked position.
         if (b < fader_track_top($) + 1) b = fader_track_top($) + 1;
         return b;
     }
-    int b = (int)$height - fader_label_h($) - 6;
+    int lh = fader_label_h($);
+    int b = (int)$height - lh - (lh > 0 ? 16 : 8);
     if (b < fader_track_top($) + 1) b = fader_track_top($) + 1;
     return b;
 }
@@ -451,15 +494,33 @@ clicked position.
     xft_color_alloc($, $thumbColor, $col + 2);
 }
 
-@ free the backing pixmap, cairo surface and Xft drawable
+@ free the static backing pixmap, the per-value frame pixmap and their
+surfaces/Xft drawable
 @proc destroy_pixmap($)
 {
     if ($surface) { cairo_surface_destroy($surface); $surface = NULL; }
     if ($draw)    { XftDrawDestroy($draw); $draw = NULL; }
     if ($pixmap)  { XFreePixmap(XtDisplay($), $pixmap); $pixmap = 0; }
+
+    if ($frame_surface) {
+        cairo_surface_destroy($frame_surface);
+        $frame_surface = NULL;
+    }
+    if ($frame_pixmap) {
+        /* The frame pixmap is installed as the window background; detach it
+         * before freeing so the server never references freed memory. */
+        XtVaSetValues($, XtNbackgroundPixmap, None, NULL);
+        if (XtIsRealized($))
+            XSetWindowBackgroundPixmap(XtDisplay($), XtWindow($), None);
+        XFreePixmap(XtDisplay($), $frame_pixmap);
+        $frame_pixmap = 0;
+    }
+
+    $base_dirty = True;
 }
 
-@ create the backing pixmap + cairo surface + Xft drawable (after realize)
+@ create the static backing pixmap/surface/Xft drawable and the per-value
+frame pixmap/surface (after realize)
 @proc alloc_pixmap($)
 {
     if (!XtIsRealized($)) return;
@@ -468,13 +529,31 @@ clicked position.
     Display *dpy = XtDisplay($);
     int scr = DefaultScreen(dpy);
 
-    $pixmap = XCreatePixmap(dpy, XtWindow($), $width, $height,
-                            DefaultDepth(dpy, scr));
-    if (!$pixmap) return;
+    if (!$pixmap) {
+        $pixmap = XCreatePixmap(dpy, XtWindow($), $width, $height,
+                                DefaultDepth(dpy, scr));
+        if (!$pixmap) return;
 
-    $surface = cairo_xlib_surface_create(dpy, $pixmap,
-                        DefaultVisual(dpy, scr), $width, $height);
-    $draw = XftDrawCreate(dpy, $pixmap, DefaultVisual(dpy, scr), None);
+        $surface = cairo_xlib_surface_create(dpy, $pixmap,
+                            DefaultVisual(dpy, scr), $width, $height);
+        $draw = XftDrawCreate(dpy, $pixmap, DefaultVisual(dpy, scr), None);
+        $base_dirty = True;
+    }
+
+    if (!$frame_pixmap) {
+        $frame_pixmap = XCreatePixmap(dpy, XtWindow($), $width, $height,
+                                      DefaultDepth(dpy, scr));
+        if (!$frame_pixmap) return;
+
+        $frame_surface = cairo_xlib_surface_create(dpy, $frame_pixmap,
+                              DefaultVisual(dpy, scr), $width, $height);
+
+        /* Let the server restore the last complete frame on any clear
+         * (uncover, XClearArea from an ancestor, ...) instead of filling the
+         * transparent window with the parent background first. */
+        XtVaSetValues($, XtNbackgroundPixmap, $frame_pixmap, NULL);
+        XSetWindowBackgroundPixmap(dpy, XtWindow($), $frame_pixmap);
+    }
 }
 
 @ build a rounded-rectangle path in the given cairo context
@@ -634,8 +713,7 @@ clicked position.
 
     int gx = groove_x($);
     int gw = 14;
-    int tx = gx + gw;       /* right tick starts at the groove edge */
-    int lx = gx + gw + 9;   /* numeric labels sit just past the tick */
+    int lx = gx + gw + 9;   /* numeric labels sit just past the groove */
 
     double step = (double)$tickStep;
     int n0 = (int)ceil((double)$minValue / step);
@@ -662,14 +740,12 @@ clicked position.
 
         XftColor *tc = ($col + 0);
 
-        /* tick marks bracket the groove; the right one sits next to the label */
+        /* keep the ticks on the left so the signed labels stay clear */
         if ($showTicks) {
-            if (is_zero) {
-                XftDrawRect($draw, tc, gx - 4, y, gw + 12, 1);
-            } else {
-                XftDrawRect($draw, tc, gx - 4, y, 4, 1);
-                XftDrawRect($draw, tc, tx, y, 6, 1);
-            }
+            if (is_zero)
+                XftDrawRect($draw, tc, gx - 12, y, 12, 1);
+            else
+                XftDrawRect($draw, tc, gx - 6, y, 6, 1);
         }
 
         if (((i - n0) % label_every) != 0) continue;
@@ -709,15 +785,85 @@ clicked position.
     int x = ((int)$width - w) / 2;
     if (x < 2) x = 2;
 
-    int y = $labelOnTop ? 2 : (fader_track_bottom($) + 2);
-    if (y + h > (int)$height) y = (int)$height - h;
+    int y = $labelOnTop ? 2 : (fader_track_bottom($) + 8);
+    if (y + h > (int)$height - 8) y = (int)$height - h - 8;
 
     XftDrawStringUtf8($draw, $col + 1, $xftFont, x, y + $xftFont->ascent,
                       (FcChar8*)$label, (int)strlen($label));
 }
 
-@ Render the complete fader into the backing pixmap and blit it to the
-window.
+@ Seed the static backing pixmap with a clean background.  In transparent
+mode the parent panel texture is copied in; otherwise the widget background
+is used.  This erases the previous static frame without clearing the window
+(which caused a visible flash).
+
+@proc void seed_background($)
+{
+    Display *dpy = XtDisplay($);
+    int w = (int)$width;
+    int h = (int)$height;
+
+    if (!$transparent) {
+        XFillRectangle(dpy, $pixmap, $gc_bg, 0, 0, w, h);
+        return;
+    }
+
+    Widget parent_w = XtParent($);
+    if (!parent_w) {
+        XFillRectangle(dpy, $pixmap, $gc_bg, 0, 0, w, h);
+        return;
+    }
+
+    Pixmap parent_bg = None;
+    XtVaGetValues(parent_w, XtNbackgroundPixmap, &parent_bg, NULL);
+    if (parent_bg && parent_bg != None && parent_bg != ParentRelative) {
+        XCopyArea(dpy, parent_bg, $pixmap, $gc_copy,
+                  $x, $y, w, h, 0, 0);
+        return;
+    }
+
+    /* No parent pixmap: use the parent's background colour.  Copying from
+     * the parent window would capture the previous child frame and leave
+     * ghost pixels around the fader. */
+    Pixel parent_px = $background_pixel;
+    XtVaGetValues(parent_w, XtNbackground, &parent_px, NULL);
+    XSetForeground(dpy, $gc_bg, parent_px);
+    XFillRectangle(dpy, $pixmap, $gc_bg, 0, 0, w, h);
+    XSetForeground(dpy, $gc_bg, $background_pixel);
+}
+
+@ Rebuild the static frame: background, track, ticks and labels.  This only
+runs when a resource that affects those elements changed (or after realize /
+resize), not on every value change.
+
+@proc void rebuild_base($)
+{
+    if (!$pixmap || !$surface) return;
+
+    Display *dpy = XtDisplay($);
+    int w = (int)$width;
+    int h = (int)$height;
+
+    seed_background($);
+    cairo_surface_mark_dirty($surface);
+
+    cairo_t *cr = cairo_create($surface);
+    cairo_rectangle(cr, 0, 0, w, h);
+    cairo_clip(cr);
+    draw_track($, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush($surface);
+
+    /* Xft text drawn after the cairo pass */
+    draw_ticks($);
+    draw_label($);
+
+    $base_dirty = False;
+}
+
+@ Render the current value: copy the cached static frame, draw fill/thumb
+over it, and blit the result to the window in one operation.  Ticks and
+labels are not touched while the thumb moves.
 
 @proc redraw($)
 {
@@ -728,61 +874,27 @@ window.
     int w = $width;
     int h = $height;
 
-    if ($transparent) {
-        /* Draw directly onto the window.  ParentRelative clears to the
-         * module panel texture, so untouched pixels show the panel. */
-        XClearWindow(dpy, win);
-        cairo_surface_t *surf = cairo_xlib_surface_create(dpy, win,
-                        DefaultVisual(dpy, DefaultScreen(dpy)), w, h);
-        cairo_t *cr = cairo_create(surf);
-        cairo_rectangle(cr, 0, 0, w, h);
-        cairo_clip(cr);
-        draw_track($, cr);
-        draw_fill($, cr);
-        draw_thumb($, cr);
-        cairo_destroy(cr);
-        cairo_surface_flush(surf);
-        cairo_surface_destroy(surf);
+    if (!$pixmap || !$frame_pixmap) alloc_pixmap($);
+    if (!$pixmap || !$frame_pixmap) return;
 
-        XftDraw *wd = XftDrawCreate(dpy, win,
-                        DefaultVisual(dpy, DefaultScreen(dpy)), None);
-        if (wd) {
-            XftDraw *saved = $draw;
-            $draw = wd;
-            draw_ticks($);
-            draw_label($);
-            $draw = saved;
-            XftDrawDestroy(wd);
-        }
-        return;
-    }
+    if ($base_dirty) rebuild_base($);
 
-    if (!$pixmap) alloc_pixmap($);
-    if (!$pixmap) return;
+    XCopyArea(dpy, $pixmap, $frame_pixmap, $gc_copy, 0, 0, w, h, 0, 0);
 
-    /* opaque background first (avoids source-over ghosting on the pixmap) */
-    XFillRectangle(dpy, $pixmap, $gc_bg, 0, 0, w, h);
-
-    if ($surface) {
-        cairo_t *cr = cairo_create($surface);
+    if ($frame_surface) {
+        cairo_surface_mark_dirty($frame_surface);
+        cairo_t *cr = cairo_create($frame_surface);
         cairo_rectangle(cr, 0, 0, w, h);
         cairo_clip(cr);
 
-        draw_track($, cr);
         draw_fill($, cr);
         draw_thumb($, cr);
 
         cairo_destroy(cr);
-        cairo_surface_flush($surface);
+        cairo_surface_flush($frame_surface);
     }
 
-    /* Xft text drawn after the cairo pass */
-    draw_ticks($);
-    draw_label($);
-
-    if ($surface) cairo_surface_mark_dirty($surface);
-
-    XCopyArea(dpy, $pixmap, win, $gc_copy, 0, 0, w, h, 0, 0);
+    XCopyArea(dpy, $frame_pixmap, win, $gc_copy, 0, 0, w, h, 0, 0);
 }
 
 @IMPORTS

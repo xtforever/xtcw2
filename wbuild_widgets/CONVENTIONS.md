@@ -425,8 +425,8 @@ For `Wlabel`-derived controls, use the inherited `redraw_label()` path.
 - **Do not** set a visible background pixel/pixmap and also fill the whole
   surface in `expose()` unless the background is the intentional cached frame.
 - **Do not** render in `set_values()` and also return `1`; that is the
-  double-draw bug fixed in `Wlabel`, `Wmarkdown`, `Wretex`, `Wtext` and
-  `Wbravo`.
+  double-draw bug fixed in `Wlabel`, `Wmarkdown`, `Wretex`, `Wtext`, `Wbravo`,
+  `WTreeView`, `WProgressBar`, `WModulePanel`, `HSlider` and `VSlider`.
 - **Do** use `XtExposeCompress*` (`compress_exposure`) to coalesce multiple
   Expose events into one callback. It reduces callback count but does **not**
   prevent the `XClearArea` itself.
@@ -1189,3 +1189,84 @@ Anchor conventions:
 `linkActivated` callback plus the `lastLink` resource (the generic LUA callback
 bridge does not forward Xt `call_data`). `Tab`/`Shift+Tab` cycle links,
 `Return` activates the focused link, and the focused link is underlined.
+
+## 36. Performance-Tuning
+
+Use the single-widget stub to measure the X11 traffic of one widget without
+starting an application. This is the quickest way to verify that a redraw
+optimization actually removed requests instead of only moving them.
+
+### 36.1 Build the stub
+
+`tools/widget_stub.c` creates one `applicationShellWidgetClass` shell and one
+managed widget. The class is looked up through the XTCW class registry, so the
+same binary works for every registered widget.
+
+```bash
+tools/build_widget_stub.sh
+```
+
+Default is `EqFader` at 600×600. Important options:
+
+| Option | Meaning |
+|--------|---------|
+| `-class NAME` | registered widget class (default `EqFader`) |
+| `-width N`, `-height N` | widget geometry |
+| `-label TEXT` | optional `XtNlabel` |
+| `-value N` | optional initial `XtNvalue` |
+| `-change-value N` | set `XtNvalue` via `XtVaSetValues()` after realize |
+| `-change-after MS` | delay for `-change-value` (default 500 ms) |
+| `-quit-after MS` | terminate the event loop after MS (for automation) |
+
+### 36.2 Run through xtrace
+
+`xtrace` acts as a fake X server and forwards to a private Xvfb display. The
+trace contains every X11 request and event, so `ClearArea`, `CopyArea`,
+`PutImage` and `Expose` counts are directly comparable between runs.
+
+```bash
+xvfb-run -a bash -c 'xtrace -c -D :8 -d "$DISPLAY" -o /tmp/stub.trace -- \
+  ./tools/widget_stub -class EqFader -width 600 -height 600 \
+  -label "1 kHz" -quit-after 1500'
+
+python3 tools/xtrace_stats.py --json /tmp/stub.trace
+```
+
+To exercise the `set_values()` path, add a value change after realize:
+
+```bash
+xvfb-run -a bash -c 'xtrace -c -D :8 -d "$DISPLAY" -o /tmp/stub-change.trace -- \
+  ./tools/widget_stub -class EqFader -width 600 -height 600 \
+  -label "1 kHz" -change-value 600 -change-after 500 -quit-after 1500'
+
+python3 tools/xtrace_stats.py --json /tmp/stub-change.trace
+```
+
+Example result for the EqFader (600×600):
+
+| Run | ClearArea | CopyArea | Expose |
+|-----|-----------|----------|--------|
+| baseline | 1 | 4 | 2 |
+| `-change-value 600` | 1 | 6 | 2 |
+
+The unchanged `ClearArea` count proves that `set_values()` did not trigger
+Xt's `XClearArea(..., exposures=True)`. The two extra `CopyArea` requests are
+the expected base→frame and frame→window blits of the value update.
+
+### 36.3 Rules of interpretation
+
+- `ClearArea` should not grow on high-frequency updates (`set_value()`,
+  `XtSetValues(value)`, VU/level ticks). If it does, `set_values()` returns
+  `True` or the widget still uses a visible background without a full repaint.
+- `Expose` should stay constant during value updates. Extra exposes indicate
+  an Xt clear/redisplay cycle.
+- `CopyArea` should grow only by the number of backing-pixmap blits the new
+  path needs. A large jump usually means the widget is still rendering static
+  content (ticks, labels, track) on every value change.
+- `PutImage` usually means a software fallback; prefer server-side
+  `XCopyArea` for cached frames.
+- Always compare two runs of the same binary/options. Absolute numbers are
+  less useful than the delta between baseline and update path.
+
+For the automated budget test used by CI, see `tests/test_xtrace_updates.sh`
+and §33.

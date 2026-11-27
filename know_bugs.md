@@ -4991,6 +4991,268 @@ Textalignment bleiben korrekt.
 
 **Files:** `wbuild_widgets/Wlabel.widget`
 
+## Weitere Widgets mit doppeltem Clear/Expose bereinigt
+
+Nach der systematischen Suche wurden auch Widgets bereinigt, die in
+`set_values()` bereits vollständig gezeichnet haben und danach trotzdem
+`redraw`/`True` zurückgaben:
+
+- `WTreeView`: `draw_tree()` füllt das ganze Fenster; danach jetzt `return 0`.
+- `WProgressBar`: `draw_bar()` füllt das ganze Fenster; danach jetzt `return 0`.
+- `WModulePanel`: `redraw()` installiert die Pixmap als Hintergrund und blittet
+  sie; danach jetzt `False` statt `True`.
+- `HSlider`/`VSlider`: `XClearWindow()` + `draw_slider()`; danach jetzt `0`
+  statt `redraw`.
+
+Bereits vorher direkt/ohne Xt-Expose: `WSeekBar`, `WVfdDisplay`, `WVuMeter`,
+`WSpectrum`, `WTransportButton`, `DrawCanvas`.
+
+**Nicht** angefasst wurden Widgets, die nur im `expose()` zeichnen (z. B.
+`WListView`, `WStatusBar`, `WtabWidget`, `Wviewport`) sowie bewusst
+Background-Pixmap-basierte Composites (`WAudioChassis`). Bei ihnen wäre
+`Background = None` eine separate Optimierung, die nur sicher ist, wenn
+`expose()` garantiert jeden Pixel neu malt.
+
+**Messung:** `test_wlistview` über xtrace:
+- ClearArea: 50 → 36
+- Expose: 22 → 19
+
+**Tests:** `test_wtreeview`, `test_wprogressbar`, `test_hslider_geometry`,
+`test_vslider_geometry`, `test_wlistview`, `test_widget_help.sh`,
+`apps/desktop/test_health.sh` und `tests/test_xtrace_updates.sh` laufen durch.
+
+## EqFader: Label unter dem Fader hatte zu wenig Abstand
+
+**Symptom:** Das Frequenz-/Volume-Label unter dem Fader klebte mit nur 2 px
+Abstand direkt am unteren Ende des Tracks. Bei kondensierten oder größeren
+Schriften wirkte der Text wie an den Fader gedrückt, obwohl unten noch
+Platz war.
+
+**Cause:** `fader_label_h()` reservierte `h + 4`, `fader_track_bottom()`
+zog zusätzlich nur 6 px ab, und `draw_label()` setzte den Label-Top auf
+`track_bottom + 2`. Der sichtbare Abstand zwischen Track und Text war damit
+nur 2 px.
+
+**Fix:**
+- `fader_label_h()` liefert jetzt die reine Texthöhe.
+- Der untere Track endet `label_h + 16` über dem Widget-Rand
+  (8 px Gap + 8 px Bottom-Padding).
+- `draw_label()` setzt das untere Label auf `track_bottom + 8`.
+- Volume- und Demo-Fader nutzen jetzt `DejaVu Sans Condensed-10`
+  (Label) bzw. `DejaVu Sans Condensed-8` (Skala).
+
+**Files:** `wbuild_widgets/EqFader.widget`,
+`apps/mp3player/views/main_ui.lua`, `demos/demo_eqfader.lua`
+
+**Tests:** `tests/test_eqfader` (PASS); Isolations-Screenshots
+`widget_photo/eqfader_after_bottom.png`, `widget_photo/volfader_after.png`,
+`widget_photo/eqfader_after_top.png`.
+
+## EqFader: rechter Tick kollidierte mit dem Vorzeichen der dB-Labels
+
+**Symptom:** Die dB-Beschriftung (`+12`, `-3`, …) beginnt mit einem
+Vorzeichen direkt rechts neben dem Groove. Der rechte Tick-Strich endete
+ebenfalls dort, sodass Vorzeichen und Tick bei kleinen Fadern optisch
+zusammenliefen.
+
+**Cause:** `draw_ticks()` zeichnete die Ticks beidseitig des Grooves
+(`gx-4` links und `gx+gw` rechts). Der rechte Tick lag damit im Bereich
+des Label-Anfangs.
+
+**Fix:** Ticks werden nur noch links vom Groove gezeichnet
+(`gx-6`, Breite 6; der 0-dB-Tick `gx-12`, Breite 12). Die Labels bleiben
+rechts vom Groove und haben jetzt freie Bahn für ihr Vorzeichen.
+
+**File:** `wbuild_widgets/EqFader.widget`
+
+**Tests:** `tests/test_eqfader` (PASS); Isolations-Screenshot
+`widget_photo/eqfader_ticks_left.png`.
+
+## mp3player: EqFader-Ticks waren unsichtbar
+
+**Symptom:** In der mp3player-Oberfläche waren an den EQ- und
+Volume-Fadern keine Tick-Striche zu sehen.
+
+**Cause:** Zwei unabhängige Ursachen:
+1. `main_ui.lua` setzte bei allen EqFadern `:showTicks 0`; die Ticks
+   wurden also gar nicht gezeichnet.
+2. Der Volume-Fader nutzte `tickColor "#141210"` – dieselbe Farbe wie
+   der Panel-Hintergrund. Selbst mit `showTicks 1` wären die Striche
+   unsichtbar geblieben.
+
+**Fix:** `showTicks 1` für alle sechs EqFader; der Volume-Fader nutzt
+jetzt wie die EQ-Fader `tickColor "#6b5a3a"`. Die Ticks liegen links
+vom Groove, die Labels bleiben rechts.
+
+**Files:** `apps/mp3player/views/main_ui.lua`,
+`apps/mp3player/README.md`
+
+**Tests:** App unter Xvfb gestartet und per `scrot` geprüft
+(`widget_photo/mp3player_eqfader_ticks.png`); Ticks an EQ und Volume sichtbar.
+
+## EqFader: Flackern beim Ziehen im transparenten Modus
+
+**Symptom:** Beim schnellen Ziehen des Faders (viele `set_value()`-Aufrufe
+pro Sekunde) flackerte der Bereich um Track/Thumb kurz auf, besonders in
+der mp3player-Oberfläche mit `transparent = True`.
+
+**Cause:** Der transparente Pfad in `redraw()` zeichnete direkt ins Fenster:
+erst `XClearWindow()`, dann Track/Fill/Thumb per Cairo, danach Ticks/Labels
+per Xft. Zwischen dem Clear und dem fertigen Frame zeigte das Fenster kurz
+nur die Parent-Textur. Der vollständige Fader wurde also in mehreren
+sichtbaren Schritten aufgebaut.
+
+**Fix:**
+- `redraw()` nutzt jetzt auch im transparenten Modus die persistente
+  Backing-Pixmap.
+- Neuer Helper `seed_background()`: kopiert vor jedem Frame die
+  `XtNbackgroundPixmap` des Parents in die Pixmap (Fallback:
+  Hintergrundfarbe des Parents). Damit werden alte Thumb-/Fill-/Tick-Pixel
+  sauber entfernt.
+- Anschließend werden Track, Fill, Thumb, Ticks und Labels in die Pixmap
+  gezeichnet und mit **einem** `XCopyArea` ins Fenster geblittet.
+- `XClearWindow()` im transparenten Pfad entfällt.
+
+**File:** `wbuild_widgets/EqFader.widget`
+
+**Tests:** `make widgets`, `make libxtcw`, `tests/test_eqfader` (PASS);
+App unter Xvfb gestartet, Fader gezogen und per Screenshot geprüft
+(`widget_photo/mp3player_eqfader_ticks.png`).
+
+## EqFader: Ticks/Labels wurden bei jeder Thumb-Bewegung neu gezeichnet
+
+**Symptom:** Beim Ziehen des Faders rief jeder `set_value()`-Aufruf den
+kompletten `redraw()`-Pfad auf – inklusive `draw_ticks()` und
+`draw_label()`, obwohl sich Ticks und Labels überhaupt nicht geändert
+hatten.
+
+**Cause:** Es gab nur eine Pixmap. `redraw()` hat pro Wertänderung den
+Hintergrund neu vorbelegt und danach Track, Fill, Thumb, Ticks und Labels
+komplett neu gezeichnet.
+
+**Fix:** Zwei-Pixmap-Cache:
+- `$pixmap`/`$surface`/`$draw` halten jetzt nur noch die **statische
+  Basis**: Hintergrund, Track, Ticks und Labels. Sie wird nur bei
+  `base_dirty` neu aufgebaut (Realisierung, Resize, Theme-/
+  Ressourcenänderungen).
+- `$frame_pixmap`/`$frame_surface` bekommen pro Redraw eine Kopie der Basis
+  und darauf nur Fill + Thumb.
+- `set_value()` ändert nur `$value` und ruft `redraw()`; `base_dirty`
+  bleibt unverändert. `draw_ticks()`/`draw_label()` laufen daher beim
+  Ziehen nicht mehr.
+- `set_values()` unterscheidet jetzt zwischen Wertänderung (nur Frame) und
+  statischen Änderungen (Basis neu aufbauen).
+
+**File:** `wbuild_widgets/EqFader.widget`
+
+**Tests:** `make widgets`, `make libxtcw`, `tests/test_eqfader` (PASS);
+App unter Xvfb gestartet, Fader mehrfach gezogen (`widget_photo/mp3player_eqfader_drag.png`), Ticks/Labels bleiben
+stabil, keine Geisterpixel.
+
+## EqFader: `set_values` + `ParentRelative` löste Xt-Clear aus
+
+**Frage:** Überschreibt Xt das Widget-Fenster bei `set_values()`, wenn
+`backgroundPixmap = ParentRelative` gesetzt ist?
+
+**Antwort:** Ja – indirekt. `XtSetValues()` ruft bei einem realisierten
+Widget `XClearArea(..., exposures=True)` auf, wenn die `set_values`-Methode
+`True` zurückgibt. Was der Server beim Clear macht, hängt vom
+Fensterhintergrund ab:
+
+- normaler `background_pixel`/`background_pixmap`: Fläche wird mit diesem
+  Hintergrund gefüllt,
+- `background_pixmap = None`: Pixel bleiben unverändert,
+- `background_pixmap = ParentRelative`: Fläche wird mit der
+  Parent-Textur gefüllt.
+
+Bei `ParentRelative` wurde der Fader also vor dem anschließenden Expose
+kurz mit der Panel-Textur übermalt. Das ist kein direktes Überschreiben
+durch Xt, sondern der serverseitige Clear plus der folgende Expose/Repaint.
+
+**Fix:**
+- `EqFader.set_values()` rendert bei realisiertem Widget direkt über
+  `redraw()` und gibt `False` zurück. Damit ruft Xt kein `XClearArea` auf.
+- Die Frame-Pixmap wird als `XtNbackgroundPixmap` installiert. Falls doch
+  ein serverseitiger Clear erfolgt (z. B. Aufdecken des Fensters), wird der
+  letzte vollständige Frame restauriert statt der Parent-Textur.
+- `destroy_pixmap()` setzt `XtNbackgroundPixmap` vor dem Freigeben der
+  Frame-Pixmap auf `None`, damit der Server nie auf freigegebenen Speicher
+  zeigt.
+
+**File:** `wbuild_widgets/EqFader.widget`
+
+**Verifikation:** `demo_eqfader.lua` unter xtrace: 10 EqFader, 10
+programmatische `gui.set(value)`-Aufrufe. Trace zeigt `ClearArea=10`,
+`Expose=49`; die `set_values`-Aufrufe erzeugen keine zusätzlichen
+`ClearArea`-Requests. `tests/test_eqfader` PASS.
+
+## WTransportButton: explizite `:width`/`:height` wurden als Preferred-Size ignoriert
+
+**Symptom:** Ein `WTransportButton` mit `:width 48 :height 44` beanspruchte im
+Gridbox trotzdem 110×56 Pixel. Kompakte Icon-Buttons waren damit nicht möglich;
+die Zellen blieben unnötig breit.
+
+**Cause:** `initialize()` setzte `$pref_w = 110` und `$pref_h = 56` fest.
+`query_geometry()` meldete diese Werte als Preferred-Size, unabhängig von
+explizit gesetzten Ressourcen.
+
+**Fix:** `initialize()` übernimmt explizite `$width`/`$height` als Preferred-Size
+und fällt nur ohne explizite Größe auf 110×56 zurück. Zusätzlich zentriert
+`draw_button()` das Icon bei leerem Label vertikal, sodass die freie Fläche als
+symmetrisches Padding um das Icon wirkt.
+
+**File:** `wbuild_widgets/WTransportButton.widget`
+
+**Tests:** `make widgets`, `make libxtcw`, `lua5.3 tools/widget_help.lua
+--self-test`, `tests/test_widget_help.sh`, `tests/test_widget_docs.sh`.
+Screenshots: `/tmp/opencode/widget_help.png`, `/tmp/opencode/transport_label.png`,
+`/tmp/opencode/transport_icon.png`.
+
+## WTransportButton: `tooltip`-Ressource wurde nicht registriert
+
+**Symptom:** `:tooltip "..."` an einem `WTransportButton` blieb wirkungslos,
+obwohl die Ressource von `Wheel` geerbt wird.
+
+**Cause:** `WTransportButton.initialize()`/`destroy()`/`set_values()` riefen
+den Tooltip-Manager nicht auf. Nur `Wbutton`/`Wlabel` hatten die
+`wtooltip_set()`/`wtooltip_unregister()`-Verdrahtung.
+
+**Fix:** `WTransportButton` registriert den Tooltip in `initialize()`,
+entfernt ihn in `destroy()` und aktualisiert ihn bei Änderungen in
+`set_values()`. Zusätzlich gibt es ein neues `source`-Icon (`</>`), das im
+Widget-Referenzbrowser für den View-Source-Button genutzt wird.
+
+**File:** `wbuild_widgets/WTransportButton.widget`
+
+**Tests:** `make widgets`, `make libxtcw`, Screenshot
+`/tmp/opencode/widget_help_source.png` (Tooltip sichtbar), Fake-Editor-Test:
+Editor-Prozess läuft nach Beenden von `widget_help` weiter.
+
+## Gemischte MLS_DEBUG-Buildartefakte: Wbravo-UTF-8-Handle im falschen MLS-Zustand
+
+**Symptom:** Nach einem partiellen Rebuild (`make widgets libxtcw commander`)
+stürzte `apps/xedit` bzw. `tests/test_wbravo` beim ersten `set_text` ab:
+`ERROR: mls.c Line: 231 Function: lst / Index(130) out of Bounds`, gefolgt von
+einem Post-Mortem mit `_m_free` aus `invalidate_utf8()` und
+`Handle out of range`.
+
+**Cause:** Der Build-Baum enthielt gemischte Objekte aus Debug- und
+Non-Debug-Builds. `MLS_DEBUG` ändert die Handle-Repräsentation und die
+`_m_create`/`_m_free`-Pfade; `rtable_to_utf8` und `invalidate_utf8` liefen
+dadurch gegen unterschiedliche MLS-Zustände. Die Wbravo-Quelle selbst war
+nicht die Ursache.
+
+**Fix:** Konsistenter Komplett-Build mit `make clean && make`. Das Root-Makefile
+warnt bereits, dass ein Wechsel zwischen Debug- und Release-CFLAGS nicht
+automatisch erkannt wird.
+
+**Files:** Build-Artefakte (`build/`, `utils/*.o`, `commander_runner`);
+`wbuild_widgets/Wbravo.widget` blieb unverändert.
+
+**Verifikation:** `tests/test_wbravo`, `tests/test_rich_wbravo`,
+`tests/test_wbravo_state` und `apps/xedit/tests/smoke.sh` laufen nach dem
+Clean-Build wieder durch.
+
 ## Build system: debug and production objects collided (now .od vs .o + mode stamp)
 
 **Symptom:** Switching `debug_enable` without a full `distclean` could link a

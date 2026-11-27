@@ -79,7 +79,11 @@
         $indeterminate != $old$indeterminate || $showText != $old$showText ||
         $barHeight != $old$barHeight) redraw = 1;
     if ($background_pixel != $old$background_pixel) redraw = 1;
-    if (redraw) draw_bar($);
+    if (redraw) {
+        draw_bar($);
+        /* draw_bar() fills the full window; avoid Xt's extra ClearArea/expose. */
+        if (XtIsRealized($)) return 0;
+    }
     return redraw;
 }
 

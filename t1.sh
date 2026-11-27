@@ -29,6 +29,7 @@ DEMOS=(
   "karoed|KaroEd|multiline editor: joins, selection, clipboard, tab"
   "bravo|Wbravo|piece-table editor: retex, undo/redo, clipboard"
   "rich_bravo|Wbravo rich|piece-table editor: styles, paragraph menu, text I/O, snapshots"
+  "xedit|xedit|LUI/Wbravo revival: open/save, undo, find/replace"
   "listview|WListView|themed multi-column list with scrollbar and icons"
   "widget_help|Widget Reference|searchable widget resources and methods (Wmarkdown)"
   "filechooser|File Chooser|WListView-based file chooser + Wbravo text import"
@@ -150,6 +151,14 @@ run_native() {
     ( cd "$DIR/experimental/test_gridbox" && make >/dev/null && $RUN ./test_gridbox -keep )
 }
 
+# The xedit MVP lives under apps/xedit/ rather than demos/.
+run_xedit() {
+    local trace="${1:-}" dargs=()
+    dargs=(-Luafile "../apps/xedit/main.lua")
+    [ -n "$trace" ] && dargs+=(-Tracelevel "$trace")
+    ( cd "$DIR/commander" && $RUN ./commander_runner "${dargs[@]}" )
+}
+
 # The cookbook reference app lives outside demos/ and ships its own theme.
 run_cookbook() {
     local trace="${1:-}" dargs=()
@@ -195,6 +204,7 @@ run_selected_demo() {
     case "$key" in
         native)   run_native || true ;;
         cookbook) run_cookbook "$trace" || true ;;
+        xedit)    run_xedit "$trace" || true ;;
         *)        run_lua_demo "$key" "$trace" || true ;;
     esac
 }
@@ -241,6 +251,8 @@ if [ -n "$DEMO_KEY" ]; then
         run_native
     elif [ "$DEMO_KEY" = cookbook ]; then
         run_cookbook "$TRACE"
+    elif [ "$DEMO_KEY" = xedit ]; then
+        run_xedit "$TRACE"
     else
         run_lua_demo "$DEMO_KEY" "$TRACE"
     fi

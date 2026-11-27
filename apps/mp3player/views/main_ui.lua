@@ -22,9 +22,9 @@ function M.build(opts)
     (WModulePanel :id "volpanel" :x 1072 :y 218 :width 80 :height 196
             :showScrews 0
         (EqFader :id "vol" :label "VOL" :x 8 :y 8 :width 64 :height 180
-             :value %d :minValue 0 :maxValue 100 :tickStep 20 :showDb 0 :showTicks 0 :hideEndLabels 1
-             :scaleFont "DejaVu Sans-8" :xftFont "DejaVu Sans-10" :background "#141210"
-             :labelColor "#d8b06a" :tickColor "#141210" :transparent 1
+             :value %d :minValue 0 :maxValue 100 :tickStep 20 :showDb 0 :showTicks 1 :hideEndLabels 1
+             :scaleFont "DejaVu Sans Condensed-8" :xftFont "DejaVu Sans Condensed-10" :background "#141210"
+             :labelColor "#d8b06a" :tickColor "#6b5a3a" :transparent 1
              :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_volume)"))
 
     (Wbutton :id "library" :label "LIBRARY" :x 1072 :y 420 :width 80 :height 24
@@ -51,27 +51,27 @@ function M.build(opts)
     (WModulePanel :id "eqpanel" :x 36 :y 448 :width 708 :height 282 :showScrews 0
         (EqFader :id "eq1" :label "%s" :x 20 :y 18 :width 110 :height 250
                  :value 0 :tickStep 300 :scaleFont "DejaVu Sans Condensed-7"
-                 :xftFont "DejaVu Sans Condensed-9" :showTicks 0 :labelOnTop 1 :transparent 1
+                 :xftFont "DejaVu Sans Condensed-9" :showTicks 1 :labelOnTop 1 :transparent 1
                  :background "#141210" :labelColor "#d8b06a" :tickColor "#6b5a3a"
                  :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_eq, 1)")
         (EqFader :id "eq2" :label "%s" :x 160 :y 18 :width 110 :height 250
                  :value 0 :tickStep 300 :scaleFont "DejaVu Sans Condensed-7"
-                 :xftFont "DejaVu Sans Condensed-9" :showTicks 0 :labelOnTop 1 :transparent 1
+                 :xftFont "DejaVu Sans Condensed-9" :showTicks 1 :labelOnTop 1 :transparent 1
                  :background "#141210" :labelColor "#d8b06a" :tickColor "#6b5a3a"
                  :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_eq, 2)")
         (EqFader :id "eq3" :label "%s" :x 300 :y 18 :width 110 :height 250
                  :value 0 :tickStep 300 :scaleFont "DejaVu Sans Condensed-7"
-                 :xftFont "DejaVu Sans Condensed-9" :showTicks 0 :labelOnTop 1 :transparent 1
+                 :xftFont "DejaVu Sans Condensed-9" :showTicks 1 :labelOnTop 1 :transparent 1
                  :background "#141210" :labelColor "#d8b06a" :tickColor "#6b5a3a"
                  :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_eq, 3)")
         (EqFader :id "eq4" :label "%s" :x 440 :y 18 :width 110 :height 250
                  :value 0 :tickStep 300 :scaleFont "DejaVu Sans Condensed-7"
-                 :xftFont "DejaVu Sans Condensed-9" :showTicks 0 :labelOnTop 1 :transparent 1
+                 :xftFont "DejaVu Sans Condensed-9" :showTicks 1 :labelOnTop 1 :transparent 1
                  :background "#141210" :labelColor "#d8b06a" :tickColor "#6b5a3a"
                  :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_eq, 4)")
         (EqFader :id "eq5" :label "%s" :x 580 :y 18 :width 110 :height 250
                  :value 0 :tickStep 300 :scaleFont "DejaVu Sans Condensed-7"
-                 :xftFont "DejaVu Sans Condensed-9" :showTicks 0 :labelOnTop 1 :transparent 1
+                 :xftFont "DejaVu Sans Condensed-9" :showTicks 1 :labelOnTop 1 :transparent 1
                  :background "#141210" :labelColor "#d8b06a" :tickColor "#6b5a3a"
                  :thumbColor "#ff8c1a" :thumbBorder "#111111" :callback "LUA(on_eq, 5)")
     )

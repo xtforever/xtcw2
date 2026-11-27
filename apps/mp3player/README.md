@@ -841,14 +841,21 @@ Muster: `wbuild_widgets/EqFader.widget`.
 
 ### EqFader-Anpassungen
 
-- `showTicks = False` für EQ und Volume → keine Tick-Striche mehr
+- `showTicks = True` für EQ und Volume → Tick-Striche links vom Groove,
+  damit sie nicht mit den Vorzeichen der dB-Labels kollidieren
+- `tickColor = "#6b5a3a"` für alle EqFader, damit die Ticks auf dem
+  dunklen Panel sichtbar bleiben (das Volume-Panel hatte vorher
+  `#141210`, also exakt die Hintergrundfarbe)
 - `hideEndLabels = True` beim Volume-Fader → keine Labels/Marken bei
   `0` und `100`
 - `showDb = False` beim Volume-Fader → Labels `20, 40, 60, 80`
 - `labelOnTop = True` für die EQ-Fader → Frequenzlabels oben
 - 14 px vertikaler Abstand zwischen Frequenzlabel und Fader-Skala
 - kondensierte Schrift:
-  `DejaVu Sans Condensed-9` (Label) und `-7` (Skala)
+  `DejaVu Sans Condensed-9` (EQ-Label) und `-7` (EQ-Skala); der
+  Volume-Fader nutzt `DejaVu Sans Condensed-10` (Label) und `-8` (Skala)
+- das Label unter dem Fader hat 8 px Abstand zum Track und 8 px Rand zum
+  unteren Fensterrand (mehr Luft für kondensierte Schriften)
 - der separate Header „5-BAND EQ“ wurde entfernt
 - die fünf EQ-Fader sitzen in einem `WModulePanel` mit runden Ecken,
   dunklem Gradient, Bevel und vier Schrauben
@@ -987,10 +994,28 @@ gibt es zwei Wege:
   Child-Frame enthalten sein → Geisterpixel.
 - Verwendet von `WVuMeter` im transparenten Modus.
 
-`EqFader` bietet zusätzlich `transparent = True`: Es zeichnet direkt ins
-Fenster, nach `XClearWindow`, und lässt so die Panel-Textur zwischen Track,
-Thumb und Labels sichtbar. Das ist für seltene Updates gedacht; häufig
-aktualisierte Widgets nutzen die Backing-Pixmap-Variante.
+`EqFader` bietet zusätzlich `transparent = True`: Es nutzt ebenfalls die
+Backing-Pixmap-Variante und trennt statischen Inhalt von der Wertanzeige.
+
+- **Statische Basis-Pixmap:** Hintergrund (Parent-Textur bzw. Widget-Farbe),
+  Track, Ticks und Labels. Sie wird nur bei Größen-/Ressourcenänderungen
+  neu aufgebaut.
+- **Frame-Pixmap:** Kopie der Basis, darüber Fill und Thumb. Sie wird bei
+  jeder Wertänderung neu erzeugt und in einem `XCopyArea` ins Fenster
+  geblittet.
+
+Dadurch werden Ticks und Labels beim Ziehen des Thumbs **nicht** erneut
+gezeichnet. Die Panel-Textur bleibt sichtbar, ohne das bei `XClearWindow`
+sichtbare Flackern.
+
+`set_values()` zeichnet bei realisiertem Widget direkt und gibt `False`
+zurück. Sonst würde Xt vor dem Expose ein
+`XClearArea(..., exposures=True)` auslösen; bei
+`backgroundPixmap = ParentRelative` füllt der Server das Widget zuerst mit
+der Parent-Textur und überschreibt damit den Fader bis zum nächsten Repaint.
+Zusätzlich wird die Frame-Pixmap als `XtNbackgroundPixmap` installiert:
+Serverseitige Clears (z. B. beim Aufdecken) restaurieren so den letzten
+vollständigen Frame statt der ParentRelative-Textur.
 
 ### 9b.5 Flackern und Geisterpixel vermeiden
 
@@ -1008,8 +1033,8 @@ aktualisierte Widgets nutzen die Backing-Pixmap-Variante.
 
 - `WXftLabel` nutzt direkt `XftDrawStringUtf8` und **kein retex**.
 - `EqFader` trennt Label-Font (`xftFont`) und Skalen-Font (`scaleFont`).
-- Für die EQ-/VU-/Spektrum-Beschriftung wird
-  `DejaVu Sans Condensed-9` bzw. `-7` verwendet.
+- Für die EQ-/VU-/Spektrum-/Volume-Beschriftung wird
+  `DejaVu Sans Condensed-9`/`-10` bzw. `-7`/`-8` verwendet.
 - `WVfdDisplay` zeichnet Zeit-Ziffern als 7-Segment-Primitive und Album/Titel
   mit Cairo-Text + Glow.
 - `vfd_text_fit` kürzt lange Texte mit `…` und respektiert UTF-8-Grenzen;
@@ -1253,6 +1278,9 @@ Zusätzlich:
 - sehr lange Album-/Titeltitel
 - kein Audio-Device (`-o dummy`)
 - `mp3fft.so` fehlt
+- Widget-Performance/xtrace: `tools/build_widget_stub.sh` und
+  `tools/widget_stub`, siehe `wbuild_widgets/CONVENTIONS.md`
+  §36 „Performance-Tuning“
 
 ## 15. Akzeptanzkriterien
 

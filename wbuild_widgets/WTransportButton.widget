@@ -1,8 +1,9 @@
 @class WTransportButton (Wheel)
-@ Flat transport button with a Cairo-drawn icon and a small caption.
+@ Flat button with a Cairo-drawn icon and an optional small caption.
 
 @PUBLIC
-@ icon name: play, pause, stop, prev, next, prev_album, next_album
+@ icon name: play, pause, stop, prev, next, prev_album, next_album,
+@ back, forward, home, overview, source
 @var String icon = <String> "play"
 @ caption below the icon
 @var String label = <String> ""
@@ -50,8 +51,11 @@
     $surface = NULL;
     $hover = False;
     $pressed = False;
-    $pref_w = 110;
-    $pref_h = 56;
+    /* Honour an explicit :width/:height as the preferred size so the button
+     * can be used as a compact icon-only control.  Without an explicit size
+     * keep the roomy transport-button default. */
+    $pref_w = ($width > 0) ? (int)$width : 110;
+    $pref_h = ($height > 0) ? (int)$height : 56;
 
     XtVaSetValues($, XtNbackground, $panelColor, XtNborderWidth, 0, NULL);
 
@@ -59,6 +63,8 @@
     memset(&values, 0, sizeof values);
     values.graphics_exposures = False;
     $gc_copy = XtGetGC($, GCGraphicsExposures, &values);
+
+    wtooltip_set($, $tooltip);
 }
 
 @proc realize
@@ -108,6 +114,7 @@
         XtFree($old$label_mem);
         $label = $label_mem = copy;
     }
+    if ($tooltip != $old$tooltip) wtooltip_set($, $tooltip);
     if ($iconSize != $old$iconSize || $cornerRadius != $old$cornerRadius ||
         $panelColor != $old$panelColor ||
         $hoverColor != $old$hoverColor || $pressColor != $old$pressColor ||
@@ -123,6 +130,7 @@
 @proc destroy
 {
     XTFUNC();
+    wtooltip_unregister($);
     destroy_pixmap($);
     if ($icon_mem) XtFree($icon_mem);
     if ($label_mem) XtFree($label_mem);
@@ -331,6 +339,78 @@
     tri(cr, x + s * 0.56, y + s * 0.14, s * 0.36, s * 0.72, 1);
 }
 
+@proc void icon_back(cairo_t *cr, double x, double y, double s)
+{
+    cairo_move_to(cr, x + s * 0.62, y + s * 0.10);
+    cairo_line_to(cr, x + s * 0.22, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.62, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.80, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.40, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.80, y + s * 0.10);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+}
+
+@proc void icon_forward(cairo_t *cr, double x, double y, double s)
+{
+    cairo_move_to(cr, x + s * 0.38, y + s * 0.10);
+    cairo_line_to(cr, x + s * 0.78, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.38, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.20, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.60, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.20, y + s * 0.10);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+}
+
+@proc void icon_home(cairo_t *cr, double x, double y, double s)
+{
+    cairo_move_to(cr, x + s * 0.50, y + s * 0.08);
+    cairo_line_to(cr, x + s * 0.08, y + s * 0.46);
+    cairo_line_to(cr, x + s * 0.20, y + s * 0.46);
+    cairo_line_to(cr, x + s * 0.20, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.43, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.43, y + s * 0.64);
+    cairo_line_to(cr, x + s * 0.57, y + s * 0.64);
+    cairo_line_to(cr, x + s * 0.57, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.80, y + s * 0.90);
+    cairo_line_to(cr, x + s * 0.80, y + s * 0.46);
+    cairo_line_to(cr, x + s * 0.92, y + s * 0.46);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+}
+
+@proc void icon_overview(cairo_t *cr, double x, double y, double s)
+{
+    for (int row = 0; row < 3; row++) {
+        double yy = y + s * (0.16 + row * 0.28);
+        cairo_rectangle(cr, x + s * 0.10, yy, s * 0.14, s * 0.14);
+        cairo_rectangle(cr, x + s * 0.34, yy + s * 0.02, s * 0.56, s * 0.10);
+    }
+    cairo_fill(cr);
+}
+
+@proc void icon_source(cairo_t *cr, double x, double y, double s)
+{
+    cairo_set_line_width(cr, s * 0.10);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+
+    cairo_move_to(cr, x + s * 0.38, y + s * 0.24);
+    cairo_line_to(cr, x + s * 0.16, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.38, y + s * 0.76);
+    cairo_stroke(cr);
+
+    cairo_move_to(cr, x + s * 0.62, y + s * 0.24);
+    cairo_line_to(cr, x + s * 0.84, y + s * 0.50);
+    cairo_line_to(cr, x + s * 0.62, y + s * 0.76);
+    cairo_stroke(cr);
+
+    cairo_move_to(cr, x + s * 0.57, y + s * 0.16);
+    cairo_line_to(cr, x + s * 0.43, y + s * 0.84);
+    cairo_stroke(cr);
+}
+
 @proc draw_icon($, cairo_t *cr, double cx, double cy, double s)
 {
     cairo_new_path(cr);
@@ -340,6 +420,11 @@
     else if (str_eq($icon, "next")) icon_next(cr, cx - s / 2, cy - s / 2, s);
     else if (str_eq($icon, "prev_album")) icon_prev_album(cr, cx - s / 2, cy - s / 2, s);
     else if (str_eq($icon, "next_album")) icon_next_album(cr, cx - s / 2, cy - s / 2, s);
+    else if (str_eq($icon, "back")) icon_back(cr, cx - s / 2, cy - s / 2, s);
+    else if (str_eq($icon, "forward")) icon_forward(cr, cx - s / 2, cy - s / 2, s);
+    else if (str_eq($icon, "home")) icon_home(cr, cx - s / 2, cy - s / 2, s);
+    else if (str_eq($icon, "overview")) icon_overview(cr, cx - s / 2, cy - s / 2, s);
+    else if (str_eq($icon, "source")) icon_source(cr, cx - s / 2, cy - s / 2, s);
     else icon_play(cr, cx - s / 2, cy - s / 2, s);
 }
 
@@ -373,7 +458,18 @@
     pixel_rgb($, $pressed ? $panelColor : $iconColor, &r, &g, &b);
     cairo_set_source_rgb(cr, r, g, b);
     double s = (double)$iconSize;
-    draw_icon($, cr, w / 2.0, 12.0 + s / 2.0, s);
+    const char *text = $label ? $label : "";
+    int has_label = text[0] != 0;
+    /* Icon-only buttons centre the icon in the whole button, which turns the
+     * spare width/height into symmetric padding around the glyph. */
+    double icon_cy = has_label ? (12.0 + s / 2.0) : (h / 2.0);
+    draw_icon($, cr, w / 2.0, icon_cy, s);
+
+    if (!has_label) {
+        cairo_destroy(cr);
+        cairo_surface_flush($surface);
+        return;
+    }
 
     cairo_select_font_face(cr, "DejaVu Sans",
         CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
@@ -381,7 +477,6 @@
 
     char line1[64] = "";
     char line2[64] = "";
-    const char *text = $label ? $label : "";
     const char *split = strchr(text, ' ');
     if (!split) split = strchr(text, '/');
     if (split) {
@@ -442,3 +537,4 @@
 @incl "xutil.h"
 @incl "mls.h"
 @incl "conststr.h"
+@incl "tooltip.h"

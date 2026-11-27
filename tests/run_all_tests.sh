@@ -312,4 +312,12 @@ xvfb-run --auto-servernum --server-num=99 "$ROOT/tests/test_mp3_widgets"
 "$ROOT/tests/test_mp3_player_wrapper.sh"
 "$ROOT/tests/test_mp3player.sh"
 
+echo "30. xedit MVP (pure-Lua helpers + headless LUI smoke)"
+if command -v lua5.3 >/dev/null 2>&1; then
+    lua5.3 "$ROOT/apps/xedit/tests/test_util.lua"
+else
+    echo "xedit util test SKIPPED (no lua5.3)"
+fi
+bash "$ROOT/apps/xedit/tests/smoke.sh"
+
 echo "All tests PASSED."

@@ -212,3 +212,6 @@ apps/mp3player/c/*.so
 
 # mp3player standalone DSP test binary
 apps/mp3player/c/mp3engine_test
+
+# widget stub build artifact
+tools/widget_stub
