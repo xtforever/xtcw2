@@ -1,5 +1,9 @@
 # plan-xtcw-completed.md — Growing xtcw2 to build a real application
 
+> **Superseded (2026-11-28):** Die offenen Punkte aus diesem Dokument sind in
+> [`plan-open.md`](plan-open.md) konsolidiert. Maßgeblich für offene Arbeit ist
+> nur noch `plan-open.md`; dieses Dokument bleibt als Historie erhalten.
+
 > **Status:** living document  
 > **Created:** 2026-10-10  
 > **Companion artifact:** [`cookbook/`](cookbook/) — a reference "coobook" (recipe

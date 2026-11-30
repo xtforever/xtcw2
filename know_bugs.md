@@ -317,7 +317,7 @@ to switch build modes. `LuaRunner/luaxt*.o` and `luaxt_wrap.c` are now in
 
 **Files:** `commander/makefile`, `makefile`, `.gitignore` (fixed)
 
-## WlsMulti / WlistMulti: BadAlloc on X_CreatePixmap in a nested Gridbox
+## WlsMulti / WlistMulti: BadAlloc on X_CreatePixmap in a nested Gridbox (partial fix)
 
 **Symptom:** an application that puts a `list-view` (class `WlsMulti`, which
 renders through `WlistMulti`) inside a nested `Gridbox` aborts at startup with
@@ -341,10 +341,14 @@ and timing differ, so a 3-second smoke test can pass on debug while the release
 build dies — the build mode is not the root cause.
 
 **Workaround / fix:** avoid `list-view`/`WlsMulti` in nested layout managers
-until the sizing is fixed; the `cookbook/` reference app uses `Wlabel` for its
-lists. A proper fix needs a size audit of `WlistMulti`/`WlsMulti` (clamp the
-pixmap dimensions, avoid re-creating pixmaps during `resize`) and a regression
-test with a `list-view` inside a nested `Gridbox`.
+until the sizing is fully fixed; the `cookbook/` reference app uses `Wlabel`
+for its lists. The pixmap dimensions are now clamped to 4000x4000 in
+`WlistMulti.init_graphics` (`WlistMulti.widget:787-793`), and the widget width
+is clamped to the buffer width. Still open: avoid re-creating the pixmap on
+every `resize` and add a regression test with a `list-view` inside a nested
+`Gridbox`.
+
+**Status:** partial (clamp landed; resize allocation + regression test open).
 
 **Files:** `wbuild_widgets/WlsMulti.widget`, `wbuild_widgets/WlistMulti.widget`
 (latent; worked around in `cookbook/`)
@@ -5707,3 +5711,23 @@ Die Zeilen-/Absatzzahlen und die Dokumenthöhe sind identisch
 Allokations-Churn und Array-Bytes deutlich, aber nicht Peak/Laufzeit:
 Die 150.401 Wort-Arrays mit Kapazität 8 dominieren weiterhin. Der nächste
 Schritt bleibt das direkte Ablegen der Character-Nodes im Absatz-Array.
+
+## WPaned: Debug-`fprintf` im normalen Pfad
+
+**Symptom:** Jede Anwendung, die `paned`/`WPaned` erzeugt, schreibt bei
+`class_initialize`, `initialize`, `realize`, `change_managed`,
+`RefigureLocations`, `CommitNewLocations`, `ManageAndUnmanageGrips`,
+`CreateGrip` und `HandleGrip` viele `DEBUG: ...`-Zeilen nach stderr.
+
+**Cause:** In `wbuild_widgets/WPaned.widget` sind zahlreiche
+`fprintf(stderr, "DEBUG: ...")`-Aufrufe ohne Guard stehen geblieben.
+
+**Fix (offen):** Entfernen oder hinter `#ifdef XTCW_DEBUG` legen; danach
+`tests/test_wpaned_geometry` und einen `WPaned`-Probe-Lauf auf sauberes
+stderr prüfen.
+
+**Files:** `wbuild_widgets/WPaned.widget` (u.a. Zeilen 55, 81, 94, 169, 183,
+334, 341, 344, 359, 427, 432, 438, 464, 466, 471, 475, 481, 493, 502, 508,
+539, 554, 566, 572, 576, 587, 684, 687, 692).
+
+**Status:** open (bei Review von `plan-open.md` gefunden, 2026-11-29).

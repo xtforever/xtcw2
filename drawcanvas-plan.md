@@ -1,5 +1,9 @@
 # DrawCanvas — Drawing-as-a-Plugin Plan
 
+> **Superseded (2026-11-28):** Der Plan ist umgesetzt; die verbleibenden
+> offenen Punkte (Scene-API, Lua-Brücke, Plugin-Registrierung, Tests) stehen in
+> [`plan-open.md`](plan-open.md) §2.4. Dieses Dokument bleibt als Historie.
+
 Ziel: die Canvas-Zeichenlogik in ein eigenes, sauber wiederverwendbares Beispiel
 extrahieren — ein generisches Zeichen-Widget plus eine Zeichenfunktion als „Plug-in“,
 die als Callback an das Widget übergeben wird.

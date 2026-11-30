@@ -1,5 +1,10 @@
 # Improved Widget Set
 
+> **Superseded (2026-11-28):** Die offenen Punkte und Verbesserungen aus diesem
+> Dokument sind in [`plan-open.md`](plan-open.md) konsolidiert. Maßgeblich für
+> offene Arbeit ist nur noch `plan-open.md`; dieses Dokument bleibt als
+> Historie/Referenz erhalten.
+
 A prioritized, buildable widget roadmap for **xtcw2**: a high-speed, C-based
 Xt widget set with modern desktop features and first-class **Lua/LUI rapid
 development**.
