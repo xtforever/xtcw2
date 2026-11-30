@@ -42,7 +42,8 @@ XORGLIB=-lXaw -lX11 -lXt -lXpm -lXext -lXmu -lXft -lfontconfig -lXrender -lm -lu
 CFLAGS += $(LUA_CFLAGS) $(MYSQL_CFLAGS) -I../LuaRunner
 
 T=commander_runner
-D=mls.o$(OBJ) ctx.o$(OBJ) m_tool.o$(OBJ)
+# mls/m_tool now come from libutils.so (vendored upstream implementation).
+D=ctx.o$(OBJ)
 ALL: ${T} db_mysql.so
 
 ${T}: ${D}

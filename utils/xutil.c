@@ -51,12 +51,11 @@ Boolean xft_color_alloc(Widget w, Pixel fg, XftColor *xftColor )
 */
 
 /** open font with Xft. Angle is Degree (0-360). */
-typedef Boolean bool;
 #ifndef M_PI
 # define M_PI 3.14159265359
 #endif
 
-XftFont*xft_fontopen(Display *dpy, int screen, char* name, bool core, int angle)
+XftFont*xft_fontopen(Display *dpy, int screen, char* name, Boolean core, int angle)
 {
   XftFont *font; // the font we will return;
   XftPattern *fnt_pat;

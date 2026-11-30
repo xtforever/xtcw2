@@ -13,7 +13,7 @@ TEXT_LIBS     = $(shell pkg-config --libs harfbuzz freetype2 fontconfig)
 X11_CFLAGS    = -I/usr/include/freetype2 -I/usr/local/include/freetype2
 NANOSVG_CFLAGS = -I$(CURDIR)/LuaRunner/nanosvg/src
 
-CFLAGS += -Wall -D_GNU_SOURCE -fPIC -I$(CURDIR)/utils -I$(incdir) -I$(incdir)/xtcw $(CAIRO_CFLAGS) $(TEXT_CFLAGS) $(X11_CFLAGS) $(NANOSVG_CFLAGS)
+CFLAGS += -Wall -D_GNU_SOURCE -fPIC -I$(CURDIR)/utils -I$(CURDIR)/third_party/mls -I$(incdir) -I$(incdir)/xtcw $(CAIRO_CFLAGS) $(TEXT_CFLAGS) $(X11_CFLAGS) $(NANOSVG_CFLAGS)
 
 ifeq ($(debug_enable),1)
 CFLAGS += -g -DMLS_DEBUG -O0

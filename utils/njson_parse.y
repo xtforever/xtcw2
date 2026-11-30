@@ -11,7 +11,7 @@
 %}
 
 %define api.prefix {njson}
-%token true false null
+%token NJSON_TOK_TRUE NJSON_TOK_FALSE NJSON_TOK_NULL
 %left O_BEGIN O_END A_BEGIN A_END
 %left COMMA
 %left COLON
@@ -40,9 +40,9 @@ PAIR: IDENT VALUE { TRACE(3,"NAME:%s", $1); njson_name($1); }
 VALUE: STRING { njson_new(yylval, 0);   }
 | NUMBER      { njson_new(yylval, 1);   }
 | OBJECT      
-| true        { njson_new("true",  2);  }
-| false       { njson_new("false", 2);  }
-| null        { njson_new("null",  3);  }
+| NJSON_TOK_TRUE        { njson_new("true",  2);  }
+| NJSON_TOK_FALSE       { njson_new("false", 2);  }
+| NJSON_TOK_NULL        { njson_new("null",  3);  }
 ;
 %%
 

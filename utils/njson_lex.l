@@ -80,17 +80,17 @@ IDENT {IDENT0}{IDENTCHAR}*
 
 true {
     YYCP();
-    return true;
+    return NJSON_TOK_TRUE;
 }
 
 false {
     YYCP();
-    return false;
+    return NJSON_TOK_FALSE;
 }
 
 null {
     YYCP();
-    return null;
+    return NJSON_TOK_NULL;
 }
 
 \( {

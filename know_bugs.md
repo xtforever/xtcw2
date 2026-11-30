@@ -5731,3 +5731,84 @@ stderr prüfen.
 539, 554, 566, 572, 576, 587, 684, 687, 692).
 
 **Status:** open (bei Review von `plan-open.md` gefunden, 2026-11-29).
+
+## MLS-Import: neue Upstream-Version eingebunden (2026-11-30)
+
+**Symptom:** Der Wechsel von der monolithischen `utils/mls.c` auf das
+vendored Upstream-`mls_full.h` brach an mehreren Stellen: fehlende
+Legacy-Symbole (`v_*`, `se_*`, `escape_*`, `mstrcmp`, `m_qsort`, `s_regex`,
+`m_free_user`, ...), Header-Guard-Kollisionen, `stdbool`-Konflikte und
+abweichende Debug-/Trace-Ausgaben.
+
+**Cause / Fixes:**
+
+- `utils/m_tool.h` definierte den Upstream-Guard `M_TOOL_H`, wodurch
+  `mls_full.h` seine eigenen `m_tool.h`-Deklarationen übersprang. Fix:
+  XTCW-Wrapper mit eigenem Guard `XTCW_M_TOOL_H`, der nur `mls.h` inkludiert.
+- `conststr_lookup_c()` hat jetzt ein `copy_string`-Argument. Fix:
+  `utils/mls_compat.h` bildet die alte Ein-Argument-Form auf `copy=1` ab;
+  `s_cstr` behält ebenfalls die alte Copy-Semantik.
+- `increase_by_percent`/`calc_percent` fehlten im öffentlichen Header. Fix:
+  Kompatibilitätsmakros in `utils/mls_compat.h`.
+- `m_reg_freefn()` hat jetzt ein Argument. Fix: `utils/m_table.c` ruft
+  `m_reg_freefn(m_table_free_handler)` auf.
+- `typedef Boolean bool;` in `utils/xutil.c` kollidiert mit `<stdbool.h>`
+  (über den neuen `m_tool.h`). Fix: typedef entfernt, Signatur auf `Boolean`.
+- Bison-Token `true`/`false`/`null` kollidieren mit `<stdbool.h>`. Fix:
+  `utils/njson_parse.y`/`utils/njson_lex.l` verwenden `NJSON_TOK_TRUE`,
+  `NJSON_TOK_FALSE`, `NJSON_TOK_NULL` (JSON-Ausgabetexte bleiben unverändert).
+- `svar2.c` deklarierte `void *s_clear(int)`, kollidiert mit dem neuen
+  `void s_clear(int)`. Fix: in `svar2_clear` umbenannt (keine Aufrufer).
+- Upstream `m_destruct()` setzte `CS_MAP` nicht zurück; ein zweites
+  `m_init()` nach `m_destruct()` fand eine veraltete Map. Fix im MLS-Repo:
+  `CS_MAP`/`CS_ZERO` werden in `m_destruct()` genullt.
+- Upstream `m_tool.h` deklarierte Funktionen ohne Implementierung
+  (`m_free_user`, `m_free_list`, `m_map`, `glob_match`, `s_regex`,
+  `m_qsort`, ...). Fix im MLS-Repo: Implementierungen ergänzt.
+- Neue Debug-Owner-Logik: negative Zeilennummern (unbekannter Aufrufort)
+  überschreiben nicht mehr den gespeicherten Debug-LN; `freed` ist ein
+  separates Flag. Neue Introspektion: `m_debug_owner_line/freed()`.
+- Trace-Ausgabe hat ein neues Format (`[mls trace N] fun(): ...`) und
+  `WTRACE_METHOD` emittiert die LEAVE-Zeile am Methodenende. Fix: die
+  betroffenen LAYOUT-Baselines in `tests/baselines/` wurden angepasst.
+
+**Files:** `utils/mls.c`, `utils/mls.h`, `utils/mls_compat.h`,
+`utils/m_tool.h`, `utils/conststr.h`, `utils/m_table.c`, `utils/xutil.c`,
+`utils/njson_parse.y`, `utils/njson_lex.l`, `utils/svar2.c`,
+`utils/makefile`, `commander/makefile`, `makefile`, `third_party/mls/*`,
+`tests/baselines/*.layout`.
+
+**Status:** behoben; MLS-Repo-Commit `742d201` (Branch `xtcw2-compat`).
+
+## test_wlabel_selection: LAYOUT-Baseline timing-abhängig
+
+**Symptom:** `tests/verify_layout.sh tests/test_wlabel_selection ...` kann
+fehlschlagen, obwohl die gleichen LAYOUT-Zeilen erzeugt werden: mal steht die
+`set_values()`-LEAVE-Zeile vor, mal nach dem Relayout-Block; auch die
+gemeldete Widget-Größe (34x30 vs. 43x38) schwankt.
+
+**Cause:** `WTRACE_METHOD` emittiert die LEAVE-Zeile per `cleanup`-Attribut am
+Methodenende; das Relayout läuft davor. Die Baseline wurde mit einer älteren
+Trace-Reihenfolge erzeugt. Kein MLS-Fehler.
+
+**Files:** `tests/baselines/test_wlabel_selection.layout`,
+`wbuild_widgets/widget_trace.h`, `wbuild_widgets/Wlabel.widget`.
+
+**Status:** offen (flaky; nicht durch den MLS-Import verursacht, 2026-11-30).
+
+## Mode-Wechsel debug/production: stale commander/LuaRunner-Objekte
+
+**Symptom:** Nach einem Debug-Build schlägt `make commander debug_enable=0`
+beim Linken mit undefined `__asan_*` fehl, obwohl die MLS-Bibliotheken im
+Production-Modus gebaut wurden.
+
+**Cause:** `commander/*.o` und `LuaRunner/luaxt*.o` werden beim Moduswechsel
+nicht zwangsweise neu gebaut; alte ASAN-instrumentierte Objekte werden gegen
+die Production-Libraries gelinkt. Kein MLS-Fehler.
+
+**Fix:** `make -C commander clean` (entfernt auch `LuaRunner/luaxt*.o`) und
+danach `make commander debug_enable=0`.
+
+**Files:** `commander/makefile`, `LuaRunner/luaxt*.o`.
+
+**Status:** offen (Build-System, 2026-11-30).

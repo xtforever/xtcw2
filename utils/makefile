@@ -1,9 +1,13 @@
 CC ?= gcc
 CFLAGS += -fPIC -fms-extensions -I. -Iutf8 -Iutf32 -I$(incdir) -I$(incdir)/xtcw
+# Vendored upstream mls (mls_full.h) and the historic single-threaded ABI.
+CFLAGS += -I../third_party/mls -DMLS_THREAD_SAFE=0
 
 # List of core objects from the original makefile_library.  OBJ is exported by
 # the root makefile: `d` for debug (.od), empty for production (.o).
-OBJS = mls.o$(OBJ) m_tool.o$(OBJ) conststr.o$(OBJ) m_table.o$(OBJ) mapag_compat.o$(OBJ)
+# mls.c now contains the full upstream implementation (including m_tool and
+# conststr); the historic m_tool.c/conststr.c are no longer compiled.
+OBJS = mls.o$(OBJ) m_table.o$(OBJ) mapag_compat.o$(OBJ)
 OBJS += ptable.o$(OBJ)
 OBJS += rtable.o$(OBJ)
 OBJS += xutil.o$(OBJ)
@@ -19,7 +23,7 @@ OBJS += svar2.o$(OBJ) var5.o$(OBJ) opts.o$(OBJ) xt_error.o$(OBJ)
 
 LIB = libutils.a
 SOLIB = libutils.so
-SHLIB_LIBS = $(shell pkg-config --libs cairo cairo-xlib) -lXmu -lXft -lXrender -lXpm -lXext -lX11 -lXt -lm
+SHLIB_LIBS = $(shell pkg-config --libs cairo cairo-xlib) -lXmu -lXft -lXrender -lXpm -lXext -lX11 -lXt -lpthread -ldl -lm
 
 all: $(LIB) $(SOLIB)
 
@@ -35,6 +39,7 @@ $(SOLIB): $(OBJS) $(MODE_STAMP)
 install: $(LIB) $(SOLIB)
 	mkdir -p $(incdir)/xtcw $(libdir)
 	cp -p *.h $(incdir)/xtcw/
+	cp -p ../third_party/mls/mls_full.h $(incdir)/xtcw/
 	cp -p $(LIB) $(SOLIB) $(libdir)/
 
 %.tab.c %.tab.h: %.y

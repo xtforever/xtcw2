@@ -48,7 +48,7 @@ static int MFREE_TABLE_ENTRIES_HDLR = 0;
 
 int m_table_create() {
     if (MFREE_TABLE_ENTRIES_HDLR == 0) {
-        MFREE_TABLE_ENTRIES_HDLR = m_reg_freefn(0, m_table_free_handler);
+        MFREE_TABLE_ENTRIES_HDLR = m_reg_freefn(m_table_free_handler);
     }
     // A table is an MLS list of m_table_entry_t structs
     return m_alloc(0, sizeof(m_table_entry_t), MFREE_TABLE_ENTRIES_HDLR);

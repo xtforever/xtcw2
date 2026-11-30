@@ -991,7 +991,7 @@ void   s_construct( int v3 );
 void   s_destruct( int  v3  );
 void   s_set_value( int v3, int pos, void *data );
 void*  s_get_value( int v3, int pos );
-void*  s_clear(int v3);  // remove all items 
+void*  svar_clear(int v3);  // remove all items (renamed: s_clear is mls)
 
 
 /* mgmt interface */
