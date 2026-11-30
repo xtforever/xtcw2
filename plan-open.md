@@ -1,6 +1,6 @@
 # plan-open.md — offene Punkte & vorgeschlagene Verbesserungen
 
-> **Stand:** 2026-11-29, gegen das Repository verifiziert (Review-Pass).
+> **Stand:** 2026-11-30, gegen das Repository verifiziert (Review-Pass #2).
 > **Review:** Status-/Design-Aussagen gegen den tatsächlichen Code abgeglichen;
 > teilweise erledigte Punkte sind jetzt als 🟡 markiert und enger gefasst.
 > **Konsolidiert aus:** [`Improved-Widget-Set.md`](Improved-Widget-Set.md),
@@ -31,10 +31,10 @@
 
 | # | Aufgabe | Konkret | Status |
 |---|---|---|---|
-| 1.2.1 | **LUI-Fehler propagieren** | `commander/commander_runner.c` (`lui_bootstrap`): `luaL_dostring`-Fehler beenden bereits mit `-1`; offen ist der geschluckte `lui.load`-Fehler (`if not __ok`). Diesen als Fehler propagieren, Kontext (Datei/Zeile/Sexp-Snippet) ausgeben und mit ≠0 beenden; optional einheitlich `-LuiStrict` (nicht `--lui-strict`). Verhindert „leeres Fenster startet erfolgreich“ und falsch-positive Smoke-Tests. `[PXC B1/G6]` | 🟡 |
-| 1.2.2 | **Vorzeichen im LUI-Zahlenparser** | `lui/parser.lua` `number_raw`: optionales `-` (und ggf. `+`) erlauben, damit `:value -1` parst; Parser-Test ergänzen. `[PXC B2/G7]` | ⬜ |
-| 1.2.3 | **`commander_runner` ortsunabhängig** | Hartkodiertes `../lui/?.lua` und `../themes.hdf`/`themes.hdf` durch Install-Prefix, `-LuiPath` oder Env-Variable ersetzen; Assets relativ zur App auflösen. `[PXC B3/G5]` | ⬜ |
-| 1.2.4 | **Per-App-Smoke-Helper generalisieren** | `cookbook/scripts/smoke-test.sh` und `apps/xedit/tests/smoke.sh` existieren bereits; zu einem wiederverwendbaren `tools/smoke_app.sh` generalisieren (Headless-Start, X11-Fehler zählen, Exit-Code). `[PXC B4/G23]` | 🟡 |
+| 1.2.1 | **LUI-Fehler propagieren** | `commander/commander_runner.c` (`lui_bootstrap`): `luaL_dostring`-Fehler beenden bereits mit `-1`; offen ist der geschluckte `lui.load`-Fehler (`if not __ok` → nur `print`, kein Return). Diesen als Fehler propagieren (Return ≠0), Kontext (Datei/Zeile/Sexp-Snippet) ausgeben; optional einheitlich `-LuiStrict` (nicht `--lui-strict`). Verhindert „leeres Fenster startet erfolgreich“ und falsch-positive Smoke-Tests. `[PXC B1/G6]` | 🟡 |
+| 1.2.2 | **Vorzeichen im LUI-Zahlenparser** | `lui/parser.lua` `number_raw` (L43): optionales `-` (und ggf. `+`) erlauben, damit `:value -1` parst; Parser-Test ergänzen. `[PXC B2/G7]` | ⬜ |
+| 1.2.3 | **`commander_runner` ortsunabhängig** | Hartkodiertes `../lui/?.lua` (L212–213) und `../themes.hdf` (L306) durch Install-Prefix, `-LuiPath`/`XT_LUI_PATH` oder Env-Variable ersetzen; Assets relativ zur App auflösen. `[PXC B3/G5]` | ⬜ |
+| 1.2.4 | **Per-App-Smoke-Helper generalisieren** | `cookbook/scripts/smoke-test.sh` und `apps/xedit/tests/smoke.sh` existieren bereits; zu einem wiederverwendbaren `tools/smoke_app.sh` generalisieren (Headless-Start, X11-Fehler zählen, Exit-Code). Noch keine zentrale Implementierung. `[PXC B4/G23]` | 🟡 |
 
 ### 1.3 Datenansicht, Modell und Dialoge
 
@@ -43,14 +43,14 @@
 | 1.3.1 | **`table-view` Zell-Editing** | Editieren über Delegate + `WLineEdit`/`WSpinBox` + `WValidator`; lokales Sortieren muss die Original-Reihenfolge wiederherstellbar machen. `[IWS P0-12]` `[PXC C2/Table UX]` | 🟡 |
 | 1.3.2 | **`WModel`-Vertrag vervollständigen** | `flags`, Delegates, Tree-Knoten und ein C-seitiger Fast-Path; ein Modell für `WListView`, `WTableView`, `WTreeView`, `WComboBox`. `[IWS P0-11]` `[PXC Model]` | 🟡 |
 | 1.3.3 | **Dialog-Fokus härten** | Vollständige Tab-Falle in `WDialog`, Fokus-Restore zum Öffner; dedizierte `WMessageBox`/`WInputDialog`-API und Validierung im `WInputDialog`. `WDialog` hat `messageType`, `icon`, `details`, `checkbox`, `inputKind`, `inputValue` bereits. `[IWS P0-13]` `[PXC C7]` | 🟡 |
-| 1.3.4 | **`WlsMulti`/`WlistMulti` `BadAlloc`** | Pixmap-Größen sind in `WlistMulti` bereits auf 4000 geklemmt (`WlistMulti.widget:787-793`); offen: Pixmap-Erzeugung beim Resize vermeiden und Regressionstest mit `list-view` in verschachteltem `Gridbox` (`know_bugs.md` ist nachgezogen). `[PXC C1]` | 🟡 |
+| 1.3.4 | **`WlsMulti`/`WlistMulti` `BadAlloc`** | Pixmap-Größen sind in `WlistMulti` auf 4000 geklemmt (`WlistMulti.widget:787–793`); offen: Pixmap-Erzeugung beim Resize vermeiden (nur bei tatsächlicher Größenänderung neu allozieren) und Regressionstest mit `list-view` in verschachteltem `Gridbox` (`know_bugs.md` ist nachgezogen). `[PXC C1]` | 🟡 |
 | 1.3.5 | **Tastatur/Fokus durchziehen** | `WAction.shortcut` verdrahten, Alt-Mnemonics, Tab-Reihenfolge, Enter/Esc, Home/End/PageUp/PageDown, Type-Ahead, Fokusring. `[IWS Cross-cutting 6]` `[PXC Keyboard/focus]` | 🟡 |
 
 ### 1.4 Theme und QA
 
 | # | Aufgabe | Konkret | Status |
 |---|---|---|---|
-| 1.4.1 | **Per-Theme-Screenshot-Baselines** | Layout-Trace-Baselines existieren (`tests/baselines/`, `verify_layout.sh`); visuelle PNG-Baselines pro Theme (hell/dunkel/Cookbook) fehlen. Xvfb-Screenshot + Perceptual-Diff in `run_all_tests.sh`. `[PXC Theme/QA]` | 🟡 |
+| 1.4.1 | **Per-Theme-Screenshot-Baselines** | Layout-Trace-Baselines existieren (`tests/baselines/`, `verify_layout.sh`); visuelle PNG-Baselines pro Theme (hell/dunkel/Cookbook) fehlen. Xvfb-Screenshot + Perceptual-Diff in `run_all_tests.sh` ergänzen. `[PXC Theme/QA]` | 🟡 |
 | 1.4.2 | **X11-Fehlercounter in Tests** | Globalen X-Error-Handler installieren und Fehler als Testfehler zählen; per-Test-Handler existiert bereits in 26 C-Tests, ein globaler Zähler in `run_all_tests.sh` fehlt (historisch häufigste unsichtbare Bugs: 65534px-Breiten, abgeschnittener Text). `[PXC E1/G21]` | 🟡 |
 
 ---
@@ -69,7 +69,7 @@
 | 2.1.6 | **WColorDialog / WFontDialog** | Theme-bewusste Picker. `[IWS P1]` | ⬜ |
 | 2.1.7 | **WDateEdit / WTimeEdit / WDateTimeEdit / WCalendarWidget** | Themed Datum/Zeit. `[IWS P1]` `[PXC D4]` | ⬜ |
 | 2.1.8 | **WProgressDialog** | Fortschritt + Cancel. `[IWS P1]` | ⬜ |
-| 2.1.9 | **WSplitter konsolidieren** | `WSplitter`/`WPaned` zusammenführen; Tastatur-Resize, Collapse. Zusätzlich: ungeguardete `DEBUG:`-`fprintf` in `WPaned` entfernen/guarden (`know_bugs.md`). `[IWS P1]` | 🟡 |
+| 2.1.9 | **WSplitter konsolidieren** | `WSplitter`/`WPaned` zusammenführen; Tastatur-Resize, Collapse. Zusätzlich: ungeguardete `DEBUG:`-`fprintf` in `WPaned` entfernen/guarden (29 Vorkommen in `WPaned.widget`, z. B. L55, L81, L94, L169, L334, L427, L539, L684) (`know_bugs.md`). `[IWS P1]` | 🟡 |
 | 2.1.10 | **WGroupBox** | Titel/checkable, Einsatz in Formularen. `[IWS P1]` | ⬜ |
 | 2.1.11 | **WStackedWidget / WWizard** | Seiten-Stacks und mehrstufige Dialoge. `[IWS P1]` | ⬜ |
 | 2.1.12 | **WContextMenu** | Rechtsklick-Menüs auf `WAction`. `[IWS P1]` | ⬜ |
@@ -113,7 +113,7 @@
 |---|---|---|---|
 | 2.4.1 | **Scene-/Retained-API + Hit-Testing** | Heute Immediate-Mode-Plugin; Helfer für Objektlisten und Treffer-Test. Dirty-Regionen existieren bereits (`mark_dirty_area`/`damage`). `[DCP §8]` `[IWS QGraphicsView P2]` | ⬜ |
 | 2.4.2 | **Lua-Zeichenbrücke** | Roher `draw_canvas_t`-Kontext (X11/GC/Xft) erzwingt C. Vorschlag: einfache 2D-Kommandoliste (`line`, `rect`, `text`, `image`, `path`) aus Lua, in C gerendert. `[DCP §8]` | ⬜ |
-| 2.4.3 | **Plugin-Registrierung verallgemeinern** | `drawcanvas`, `iconeditor` und `snake` laufen bereits als drei feste `*_plugin_init`-Aufrufe im Host; offen: generische Registrierung (`drawcanvas_plugin_register(Widget)`) statt harter Verdrahtung. `[DCP §4/§8]` | ⬜ |
+| 2.4.3 | **Plugin-Registrierung verallgemeinern** | `drawcanvas`, `iconeditor` und `snake` laufen als drei feste `*_plugin_init`-Aufrufe im Host (`commander_runner.c`: L287–289); offen: generische Registrierung (`drawcanvas_plugin_register(name, cb)`) statt harter Verdrahtung. `[DCP §4/§8]` | ⬜ |
 | 2.4.4 | **Scroll-/Wheel-Callback** | Key/Mouse/Tick existieren; Wheel/Touch und Fokusring für Accessibility ergänzen. | ⬜ |
 | 2.4.5 | **Tests** | Nur `test_canvas_geometry` + Demo; `tests/test_drawcanvas.c` und `tests/widgets/drawcanvas.lui` ergänzen (Callback feuert, Timer, Doppelbuffer). `[DCP §6]` | ⬜ |
 | 2.4.6 | **HiDPI-Skalierung** | Zoom-/Scale-Helfer für Canvas-Koordinaten und Font-Metriken. | ⬜ |
